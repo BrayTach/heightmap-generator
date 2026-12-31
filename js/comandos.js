@@ -1,4 +1,5 @@
 import { TIPOS_BASE, gerarBase } from './mapa.js';
+import { aplicarComandoPincel } from './pinceis.js';
 
 const MODOS_PINCEL = ['subir', 'descer', 'alisar', 'nivelar', 'penhasco', 'ondular'];
 const MODOS_EROSAO = ['agua', 'encosta'];
@@ -49,6 +50,9 @@ export function validarComando(cmd, mapa) {
             }
             if (!numeroValido(cmd.borda, 0, 1)) {
                 return `Borda precisa ficar entre 0 e 1: ${cmd.borda}.`;
+            }
+            if (cmd.alturaAlvo !== undefined && !numeroValido(cmd.alturaAlvo, mapa.minAltura, mapa.maxAltura)) {
+                return `Altura alvo fora dos limites do mapa: ${cmd.alturaAlvo}.`;
             }
             return null;
         }
@@ -127,9 +131,9 @@ export function validarComando(cmd, mapa) {
 }
 
 /**
- * Cria a função única executar(listaDeComandos) vinculada ao mapa atual.
+ * Cria a função única executar(listaDeComandos) vinculada ao mapa e histórico.
  */
-export function criarExecutor(mapa, aoAlterarMapa) {
+export function criarExecutor(mapa, aoAlterarMapa, historico = null) {
     return function executar(listaDeComandos) {
         if (!Array.isArray(listaDeComandos)) {
             return {
@@ -140,8 +144,17 @@ export function criarExecutor(mapa, aoAlterarMapa) {
         }
 
         let aplicados = 0;
-        let mapaMudou = false;
+        let reconstrucaoTotal = false;
+        let areaAlterada = null;
         const recusados = [];
+
+        const temPincel = listaDeComandos.some((c) => c && c.op === 'pincel');
+        const abriuPassoAuto = Boolean(historico && temPincel && !historico.estaEmPasso());
+        if (abriuPassoAuto) {
+            historico.iniciarPasso(mapa, 'Escultura');
+        }
+
+        const aoAntes = historico ? historico.registrarArea : null;
 
         for (let i = 0; i < listaDeComandos.length; i++) {
             const cmd = listaDeComandos[i];
@@ -154,9 +167,21 @@ export function criarExecutor(mapa, aoAlterarMapa) {
             if (cmd.op === 'base') {
                 gerarBase(mapa, cmd.tipo, cmd.semente);
                 aplicados++;
-                mapaMudou = true;
+                reconstrucaoTotal = true;
+            } else if (cmd.op === 'pincel') {
+                const area = aplicarComandoPincel(mapa, cmd, aoAntes);
+                aplicados++;
+                if (area) {
+                    if (!areaAlterada) {
+                        areaAlterada = { ...area };
+                    } else {
+                        if (area.x0 < areaAlterada.x0) areaAlterada.x0 = area.x0;
+                        if (area.z0 < areaAlterada.z0) areaAlterada.z0 = area.z0;
+                        if (area.x1 > areaAlterada.x1) areaAlterada.x1 = area.x1;
+                        if (area.z1 > areaAlterada.z1) areaAlterada.z1 = area.z1;
+                    }
+                }
             } else {
-                // Operações dos próximos pedidos já ficam validadas aqui
                 recusados.push({
                     indice: i,
                     comando: cmd,
@@ -165,8 +190,16 @@ export function criarExecutor(mapa, aoAlterarMapa) {
             }
         }
 
-        if (mapaMudou && aoAlterarMapa) {
-            aoAlterarMapa(mapa);
+        if (abriuPassoAuto) {
+            historico.finalizarPasso(mapa);
+        }
+
+        if (aoAlterarMapa) {
+            if (reconstrucaoTotal) {
+                aoAlterarMapa(mapa, { tipo: 'total' });
+            } else if (areaAlterada) {
+                aoAlterarMapa(mapa, { tipo: 'parcial', area: areaAlterada });
+            }
         }
 
         return { ok: recusados.length === 0, aplicados, recusados };
