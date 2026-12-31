@@ -34,11 +34,39 @@ function toCanvasCoords(e) {
 /**
  * Compute brush falloff at a given distance.
  */
-function computeFalloff(dist, coreRadius, featherExtent, totalRadius) {
+export function computeFalloff(dist, coreRadius, featherExtent, totalRadius) {
     if (dist > totalRadius) return 0;
-    if (dist <= coreRadius) return 1;
+    if (dist <= coreRadius || featherExtent <= 0) return 1;
     const t = (dist - coreRadius) / featherExtent;
     return (1 - t) * (1 - t);
+}
+
+/**
+ * Média ponderada 3x3 dos vizinhos (mesmo núcleo do Smooth original).
+ */
+export function calcularMediaVizinhos(dados, tamanho, x, z) {
+    let soma = 0;
+    let pesoTotal = 0;
+    for (let dz = -1; dz <= 1; dz++) {
+        const nz = z + dz;
+        if (nz < 0 || nz >= tamanho) continue;
+        const linha = nz * tamanho;
+        for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= tamanho) continue;
+            const peso = (dx === 0 && dz === 0) ? 4 : (Math.abs(dx) + Math.abs(dz) === 1 ? 2 : 1);
+            soma += dados[linha + nx] * peso;
+            pesoTotal += peso;
+        }
+    }
+    return pesoTotal > 0 ? soma / pesoTotal : dados[z * tamanho + x];
+}
+
+/**
+ * Mistura a altura atual em direção ao nível alvo (mesma fórmula do Level original).
+ */
+export function aplicarNivelarPonto(atual, alvo, mistura) {
+    return atual + (alvo - atual) * mistura;
 }
 
 /**
@@ -84,28 +112,15 @@ function stampSmooth(cx, cy) {
     const { size, opacity, feather, pressure } = getBrushParams();
     const a = brushArea(cx, cy, size, feather);
 
-    // Pre-compute blurred values from current data
     const blurred = new Float32Array((a.x1 - a.x0 + 1) * (a.y1 - a.y0 + 1));
     const w = a.x1 - a.x0 + 1;
 
     for (let y = a.y0; y <= a.y1; y++) {
         for (let x = a.x0; x <= a.x1; x++) {
-            let sum = 0, count = 0;
-            for (let dy = -1; dy <= 1; dy++) {
-                for (let dx = -1; dx <= 1; dx++) {
-                    const nx = x + dx, ny = y + dy;
-                    if (nx >= 0 && nx < mapSize && ny >= 0 && ny < mapSize) {
-                        const weight = (dx === 0 && dy === 0) ? 4 : (Math.abs(dx) + Math.abs(dy) === 1 ? 2 : 1);
-                        sum += heightData[ny * mapSize + nx] * weight;
-                        count += weight;
-                    }
-                }
-            }
-            blurred[(y - a.y0) * w + (x - a.x0)] = sum / count;
+            blurred[(y - a.y0) * w + (x - a.x0)] = calcularMediaVizinhos(heightData, mapSize, x, y);
         }
     }
 
-    // Blend toward blurred values based on brush falloff
     for (let y = a.y0; y <= a.y1; y++) {
         for (let x = a.x0; x <= a.x1; x++) {
             const dist = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2);
@@ -128,7 +143,6 @@ function stampLevel(cx, cy) {
     const { size, opacity, feather, pressure } = getBrushParams();
     const a = brushArea(cx, cy, size, feather);
 
-    // On first stamp of a stroke, sample the center height as the target level
     if (levelTarget < 0) {
         const sx = Math.round(Math.max(0, Math.min(mapSize - 1, cx)));
         const sy = Math.round(Math.max(0, Math.min(mapSize - 1, cy)));
@@ -143,7 +157,7 @@ function stampLevel(cx, cy) {
 
             const blend = opacity * pressure * falloff;
             const idx = y * mapSize + x;
-            heightData[idx] = heightData[idx] + (levelTarget - heightData[idx]) * blend;
+            heightData[idx] = aplicarNivelarPonto(heightData[idx], levelTarget, blend);
         }
     }
 }
@@ -183,8 +197,8 @@ function strokeTo(x, y) {
 function handleMouseDown(e) {
     if (!enabled || e.button !== 0) return;
     painting = true;
-    levelTarget = -1; // reset level sample for new stroke
-    canvas.setPointerCapture(e.pointerId); // keep receiving events outside canvas
+    levelTarget = -1;
+    canvas.setPointerCapture(e.pointerId);
     const { x, y } = toCanvasCoords(e);
     lastX = -1;
     lastY = -1;
@@ -194,8 +208,6 @@ function handleMouseDown(e) {
 
 function handleMouseMove(e) {
     if (!painting) return;
-    // toCanvasCoords will return coordinates outside [0, mapSize] when
-    // the cursor is beyond the canvas — stamp() already clamps to bounds
     const { x, y } = toCanvasCoords(e);
     strokeTo(x, y);
     if (onPaint) onPaint();
@@ -225,7 +237,6 @@ export function initBrush(callbacks) {
     canvas.addEventListener('pointerup', handleMouseUp);
     canvas.addEventListener('pointercancel', handleMouseUp);
 
-    // Prevent context menu on canvas while painting
     canvas.addEventListener('contextmenu', (e) => {
         if (enabled) e.preventDefault();
     });
@@ -263,9 +274,6 @@ let last3DX = -1, last3DY = -1;
 
 const PLANE_SIZE = 150;
 
-/**
- * Convert a raycast intersection point on the terrain to heightData grid coords.
- */
 function worldToGrid(point) {
     return {
         x: ((point.x + PLANE_SIZE / 2) / PLANE_SIZE) * mapSize,
@@ -273,10 +281,6 @@ function worldToGrid(point) {
     };
 }
 
-/**
- * Raycast from mouse position to terrain mesh.
- * Returns grid coordinates or null if no hit.
- */
 function raycastToGrid(e) {
     const rect = rendererCanvas.getBoundingClientRect();
     const mouse = new THREE.Vector2(
@@ -306,7 +310,6 @@ function handle3DDown(e) {
     last3DX = -1;
     last3DY = -1;
 
-    // Use the existing strokeTo with temporary overrides
     lastX = -1;
     lastY = -1;
     strokeTo(coords.x, coords.y);
@@ -333,10 +336,6 @@ function handle3DUp(e) {
     if (onPaintEnd3D) onPaintEnd3D();
 }
 
-/**
- * Initialize 3D brush painting.
- * @param {Object} opts - { getCamera, getMesh, rendererCanvas, onPaint, onPaintEnd }
- */
 export function init3DBrush(opts) {
     raycaster = new THREE.Raycaster();
     getCamera = opts.getCamera;
@@ -355,9 +354,6 @@ export function init3DBrush(opts) {
     });
 }
 
-/**
- * Toggle 3D paint mode on/off.
- */
 export function set3DEnabled(on) {
     enabled3D = on;
     rendererCanvas.style.cursor = on ? 'crosshair' : '';
