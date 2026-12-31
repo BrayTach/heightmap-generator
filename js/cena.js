@@ -1,8 +1,17 @@
 import * as THREE from 'three';
-import { getTerrainColor, getSlopeColor } from './terrain3d.js';
-import { alturaEm, metrosParaNorm } from './mapa.js';
+import { alturaEm } from './mapa.js';
+import { criarTerrenoBlocos } from './terrenoBlocos.js';
 
 const ANEL_SEGMENTOS = 64;
+
+const CORES_PINCEL = {
+    subir: 0x5df2a8,
+    descer: 0xff8a5b,
+    alisar: 0x74d4ff,
+    nivelar: 0xffd166,
+    penhasco: 0xd09cff,
+    ondular: 0x6ef3d6,
+};
 
 /**
  * Inicializa a cena 3D em tela cheia do Forja (1 unidade = 1 metro).
@@ -32,11 +41,13 @@ export function criarCena(container) {
     const hemisferio = new THREE.HemisphereLight(0x9bd3f0, 0x3b4d35, 0.38);
     scene.add(hemisferio);
 
-    // Faixa circular do pincel projetada no chão (visível mesmo em telas densas)
+    // Terreno em blocos de 64 x 64 metros com LOD e frustum culling
+    const terreno = criarTerrenoBlocos(scene);
+
+    // Faixa circular do pincel projetada no chão
     const anel = criarAnelPincel();
     scene.add(anel.mesh);
 
-    let malhaTerreno = null;
     let ultimoW = 0;
     let ultimoH = 0;
 
@@ -55,74 +66,25 @@ export function criarCena(container) {
     observer.observe(container);
     ajustarTamanho();
 
-    /** Reconstrói a malha do terreno em escala real (0..tamanho-1 metros). */
-    function atualizarTerreno(mapa) {
-        if (malhaTerreno) {
-            malhaTerreno.geometry.dispose();
-            malhaTerreno.material.dispose();
-            scene.remove(malhaTerreno);
+    /** Atualiza todo o terreno ou apenas os blocos tocados por uma pincelada. */
+    function atualizarTerreno(mapa, alteracao) {
+        if (alteracao && alteracao.tipo === 'parcial' && alteracao.area) {
+            const a = alteracao.area;
+            terreno.atualizarArea(mapa, a.x0, a.z0, a.x1, a.z1);
+        } else {
+            terreno.reconstruir(mapa, camera);
         }
-
-        const tam = mapa.tamanho;
-        const maxCoord = tam - 1;
-        // Até o Pedido 2 (blocos com LOD), mantém 512x512 vértices mesmo em mapa 1024
-        const segs = tam > 512 ? 511 : maxCoord;
-        const ladoVerts = segs + 1;
-
-        const geo = new THREE.PlaneGeometry(maxCoord, maxCoord, segs, segs);
-        geo.rotateX(-Math.PI / 2);
-        // Coloca o canto noroeste exatamente em (0, 0)
-        geo.translate(maxCoord * 0.5, 0, maxCoord * 0.5);
-
-        const pos = geo.attributes.position.array;
-        const passo = maxCoord / segs;
-
-        for (let iz = 0; iz < ladoVerts; iz++) {
-            const mz = iz * passo;
-            for (let ix = 0; ix < ladoVerts; ix++) {
-                const mx = ix * passo;
-                const i = iz * ladoVerts + ix;
-                pos[i * 3 + 1] = tam <= 512 ? mapa.final[i] : alturaEm(mapa, mx, mz);
-            }
-        }
-
-        geo.computeVertexNormals();
-
-        const normais = geo.attributes.normal.array;
-        const cores = new Float32Array(pos.length);
-        const nivelAgua = metrosParaNorm(mapa, -15);
-
-        for (let i = 0; i < ladoVerts * ladoVerts; i++) {
-            const hNorm = metrosParaNorm(mapa, pos[i * 3 + 1]);
-            const ny = normais[i * 3 + 1];
-            const inclinacao = 1 - Math.max(0, ny);
-            const inclinacaoSuave = inclinacao * inclinacao * (3 - 2 * inclinacao);
-
-            const corAltura = getTerrainColor(hNorm, nivelAgua, 'default');
-            const corEncosta = getSlopeColor(inclinacaoSuave, hNorm, nivelAgua, 'default');
-
-            cores[i * 3] = corAltura.r + (corEncosta.r - corAltura.r) * inclinacaoSuave;
-            cores[i * 3 + 1] = corAltura.g + (corEncosta.g - corAltura.g) * inclinacaoSuave;
-            cores[i * 3 + 2] = corAltura.b + (corEncosta.b - corAltura.b) * inclinacaoSuave;
-        }
-
-        geo.setAttribute('color', new THREE.Float32BufferAttribute(cores, 3));
-        const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-
-        malhaTerreno = new THREE.Mesh(geo, mat);
-        scene.add(malhaTerreno);
     }
 
     /** Atualiza posição, raio e cor do círculo do pincel na superfície do terreno. */
-    function atualizarAnel(mapa, ponto, raio, estadoAcao) {
+    function atualizarAnel(mapa, ponto, raio, modoCor) {
         if (!ponto) {
             anel.mesh.visible = false;
             return;
         }
 
         anel.mesh.visible = true;
-        const cor = estadoAcao === 'subir' ? 0x5df2a8
-            : (estadoAcao === 'descer' ? 0xff8a5b : 0xffffff);
+        const cor = (modoCor && CORES_PINCEL[modoCor]) ? CORES_PINCEL[modoCor] : 0xffffff;
         anel.material.color.setHex(cor);
 
         const espessura = Math.max(0.28, Math.min(2.2, ponto.distancia * 0.008));
@@ -157,8 +119,11 @@ export function criarCena(container) {
         anel.attrPos.needsUpdate = true;
     }
 
-    function renderizar() {
+    function renderizar(mapa) {
         ajustarTamanho();
+        if (mapa) {
+            terreno.atualizarLOD(mapa, camera);
+        }
         renderer.render(scene, camera);
     }
 
