@@ -30,6 +30,7 @@ export function criarControles(opcoes) {
         aoAlternarMenu,
         aoCriarMarcador,
         aoDesfazer,
+        aoRefazer,
         estaMenuAberto,
     } = opcoes;
 
@@ -92,7 +93,7 @@ export function criarControles(opcoes) {
         }
     });
 
-    // Segurar Subir ou Descer e arrastar com o mesmo dedo continua virando a câmera
+    // Segurar botão de ação e arrastar com o mesmo dedo continua virando a câmera
     btnSubir.addEventListener('pointerdown', (e) => {
         if (estaMenuAberto()) return;
         definirModo('toque');
@@ -200,7 +201,17 @@ export function criarControles(opcoes) {
 
         if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
             e.preventDefault();
-            aoDesfazer();
+            if (e.shiftKey) {
+                if (aoRefazer) aoRefazer();
+            } else {
+                aoDesfazer();
+            }
+            return;
+        }
+
+        if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
+            e.preventDefault();
+            if (aoRefazer) aoRefazer();
             return;
         }
 
@@ -293,7 +304,6 @@ export function criarControles(opcoes) {
         const esq = aplicarZonaMorta(gp.axes[0] || 0, gp.axes[1] || 0);
         const dir = aplicarZonaMorta(gp.axes[2] || 0, gp.axes[3] || 0);
 
-        // Detecta uso real do controle (sem usar o botão B)
         const houveUso = Math.abs(esq.x) > 0 || Math.abs(esq.y) > 0
             || Math.abs(dir.x) > 0 || Math.abs(dir.y) > 0
             || val(6) > 0.08 || val(7) > 0.08
@@ -304,18 +314,15 @@ export function criarControles(opcoes) {
         if (clicou(9)) aoAlternarMenu();
 
         if (!estaMenuAberto()) {
-            // L3 acelera (aperta para ligar turbo enquanto move ou segura)
             if (clicou(10)) turboControle = !turboControle;
             if (!btn(10) && Math.hypot(esq.x, esq.y) < 0.05) turboControle = false;
 
-            // Olhar com curva suave pra mira fina
             if (dir.x !== 0 || dir.y !== 0) {
                 const curvaX = Math.sign(dir.x) * Math.pow(Math.abs(dir.x), 1.4);
                 const curvaY = Math.sign(dir.y) * Math.pow(Math.abs(dir.y), 1.4);
                 aoGirar(curvaX * 2.4 * dt, curvaY * 2.0 * dt);
             }
 
-            // LB / RB mudam o tamanho do pincel (toque ou segurar)
             const dirRaio = (btn(5) ? 1 : 0) - (btn(4) ? 1 : 0);
             if (clicou(5) || clicou(4)) {
                 aoMudarRaio(dirRaio * 2);
@@ -328,7 +335,6 @@ export function criarControles(opcoes) {
                 }
             }
 
-            // Direcional lados troca pincel; cima/baixo muda força
             if (clicou(14)) aoTrocarPincel(-1);
             if (clicou(15)) aoTrocarPincel(1);
 
@@ -353,27 +359,24 @@ export function criarControles(opcoes) {
         return {
             frente: -esq.y,
             lado: esq.x,
-            cima: (btn(0) ? 1 : 0) - (btn(2) ? 1 : 0), // A sobe, X desce
+            cima: (btn(0) ? 1 : 0) - (btn(2) ? 1 : 0),
             acelerar: turboControle || btn(10),
             rt: val(7),
             lt: val(6),
         };
     }
 
-    /** Lê o estado combinado do quadro atual para câmera e ações de pincel. */
     function lerQuadro(dt) {
         const gp = lerGamepad(dt);
         if (estaMenuAberto()) {
             return { frente: 0, lado: 0, cima: 0, acelerar: false, acao: null, intensidade: 0 };
         }
 
-        // Teclado
         const tecFrente = (teclas.has('KeyW') ? 1 : 0) - (teclas.has('KeyS') ? 1 : 0);
         const tecLado = (teclas.has('KeyD') ? 1 : 0) - (teclas.has('KeyA') ? 1 : 0);
         const tecCima = (teclas.has('Space') ? 1 : 0) - (teclas.has('KeyC') ? 1 : 0);
         const tecTurbo = teclas.has('ShiftLeft') || teclas.has('ShiftRight');
 
-        // Toque
         const toqFrente = -toque.eixoY;
         const toqLado = toque.eixoX;
         const toqCima = (toque.camSubirId !== null ? 1 : 0) - (toque.camDescerId !== null ? 1 : 0);
@@ -383,7 +386,6 @@ export function criarControles(opcoes) {
         const cima = Math.max(-1, Math.min(1, tecCima + toqCima + (gp ? gp.cima : 0)));
         const acelerar = tecTurbo || Boolean(gp && gp.acelerar);
 
-        // Ação de subir / descer terreno (com intensidade proporcional no RT/LT)
         let acao = null;
         let intensidade = 0;
 
@@ -411,7 +413,6 @@ export function criarControles(opcoes) {
         if (document.pointerLockElement) document.exitPointerLock();
     }
 
-    // Dispara o modo inicial na interface
     aoMudarModo(modoAtual);
 
     return {
