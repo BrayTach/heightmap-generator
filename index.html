@@ -4,6 +4,125 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Forja — Editor de Terreno</title>
+    <script>
+        // Escudo de erro e registro de ações (carrega antes dos módulos)
+        (function () {
+            var VERSAO = 'v0.2.0';
+            var acoes = [];
+            var ultimoErro = null;
+
+            function limparSegredos(texto) {
+                if (typeof texto !== 'string') texto = String(texto || '');
+                return texto
+                    .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[oculto]')
+                    .replace(/AIza[A-Za-z0-9_-]{10,}/g, '[oculto]')
+                    .replace(/Bearer\s+\S+/gi, 'Bearer [oculto]')
+                    .replace(/(chave|api[_-]?key|token|parear|codigo[_-]?parear)\s*[:=]\s*\S+/gi, '$1=[oculto]');
+            }
+
+            window.FORJA_VERSAO = VERSAO;
+            window.__forjaIniciou = false;
+            window.__forjaAcao = function (texto) {
+                var hora = new Date().toLocaleTimeString('pt-BR');
+                acoes.push(hora + ' - ' + limparSegredos(texto));
+                if (acoes.length > 10) acoes.shift();
+            };
+
+            function montarRelatorio() {
+                var e = ultimoErro || { msg: 'Erro desconhecido', arquivo: '-', linha: '-' };
+                var tela = window.innerWidth + 'x' + window.innerHeight;
+                var toque = ('ontouchstart' in window || navigator.maxTouchPoints > 0) ? 'sim' : 'não';
+                var linhas = [
+                    'Forja ' + VERSAO,
+                    'Erro: ' + limparSegredos(e.msg),
+                    'Arquivo: ' + limparSegredos(e.arquivo || '-'),
+                    'Linha: ' + (e.linha || '-'),
+                    'Aparelho: ' + limparSegredos(navigator.userAgent) + ' | Tela: ' + tela + ' | Toque: ' + toque,
+                    'Últimas ações:'
+                ];
+                if (acoes.length === 0) {
+                    linhas.push('(nenhuma ação registrada)');
+                } else {
+                    for (var i = 0; i < acoes.length; i++) {
+                        linhas.push((i + 1) + '. ' + acoes[i]);
+                    }
+                }
+                return linhas.join('\n');
+            }
+
+            function mostrarErro(msg, arquivo, linha) {
+                ultimoErro = { msg: msg, arquivo: arquivo, linha: linha };
+                function exibir() {
+                    var caixa = document.getElementById('caixaErro');
+                    var texto = document.getElementById('textoErro');
+                    if (!caixa || !texto) return;
+                    texto.textContent = limparSegredos(msg || 'Algo quebrou no editor.');
+                    caixa.classList.add('visivel');
+                }
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', exibir, { once: true });
+                } else {
+                    exibir();
+                }
+            }
+
+            window.__forjaMostrarErro = mostrarErro;
+            window.__forjaCopiarErro = function (btn) {
+                var relatorio = montarRelatorio();
+                function confirmar() {
+                    if (!btn) return;
+                    var antes = btn.textContent;
+                    btn.textContent = 'Copiado!';
+                    setTimeout(function () { btn.textContent = antes; }, 1800);
+                }
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(relatorio).then(confirmar).catch(fallback);
+                } else {
+                    fallback();
+                }
+                function fallback() {
+                    var ta = document.createElement('textarea');
+                    ta.value = relatorio;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    try { document.execCommand('copy'); } catch (_) {}
+                    document.body.removeChild(ta);
+                    confirmar();
+                }
+            };
+
+            window.addEventListener('error', function (ev) {
+                if (ev.target && ev.target.tagName === 'SCRIPT') {
+                    mostrarErro('Falha ao carregar arquivo do editor.', ev.target.src || 'script', '-');
+                    return;
+                }
+                var lin = ev.lineno ? (ev.lineno + (ev.colno ? ':' + ev.colno : '')) : '-';
+                mostrarErro(ev.message || 'Erro de execução.', ev.filename || '-', lin);
+            }, true);
+
+            window.addEventListener('unhandledrejection', function (ev) {
+                var r = ev.reason;
+                var msg = r && r.message ? r.message : String(r || 'Promessa rejeitada.');
+                mostrarErro(msg, (r && r.fileName) || '-', (r && r.lineNumber) || '-');
+            });
+
+            window.addEventListener('DOMContentLoaded', function () {
+                var btnCopiar = document.getElementById('btnCopiarErro');
+                var btnFechar = document.getElementById('btnFecharErro');
+                if (btnCopiar) btnCopiar.addEventListener('click', function () { window.__forjaCopiarErro(btnCopiar); });
+                if (btnFechar) btnFechar.addEventListener('click', function () {
+                    document.getElementById('caixaErro').classList.remove('visivel');
+                });
+                setTimeout(function () {
+                    if (!window.__forjaIniciou && !ultimoErro) {
+                        mostrarErro('O editor não conseguiu abrir. Verifique a conexão e recarregue.', 'index.html', '-');
+                    }
+                }, 7000);
+            });
+        })();
+    </script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
@@ -28,7 +147,6 @@
 
         #palco3d canvas { display: block; width: 100%; height: 100%; }
 
-        /* Camada de gestos de toque */
         #camadaToque {
             position: fixed;
             inset: 0;
@@ -82,34 +200,82 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 10px;
+            gap: 8px;
             pointer-events: none;
             z-index: 30;
         }
 
+        .grupo-topo {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            pointer-events: none;
+        }
+
         .pilula {
             pointer-events: auto;
-            background: rgba(16, 22, 30, 0.72);
+            background: rgba(16, 22, 30, 0.74);
             backdrop-filter: blur(10px);
             -webkit-backdrop-filter: blur(10px);
             border: 1px solid rgba(255, 255, 255, 0.14);
             border-radius: 999px;
-            padding: 8px 16px;
+            padding: 6px 14px;
+            min-height: 48px;
             display: flex;
             align-items: center;
-            gap: 12px;
-            font-size: 0.85rem;
+            gap: 10px;
+            font-size: 0.84rem;
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+            min-width: 0;
         }
 
-        .titulo-app { font-weight: 700; letter-spacing: 0.04em; color: #ffffff; }
-        .info-sutil { color: #b7c6d8; font-variant-numeric: tabular-nums; }
+        .titulo-app { font-weight: 700; letter-spacing: 0.04em; color: #ffffff; flex-shrink: 0; }
+
+        .btn-pincel-pill {
+            background: rgba(124, 196, 255, 0.16);
+            border: 1px solid rgba(124, 196, 255, 0.34);
+            color: #eaf4ff;
+            border-radius: 999px;
+            padding: 6px 12px;
+            min-height: 36px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .btn-pincel-pill:active { transform: scale(0.96); }
+
+        .info-sutil {
+            color: #b7c6d8;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+
+        .pilula-fps {
+            pointer-events: none;
+            background: rgba(16, 22, 30, 0.74);
+            border: 1px solid rgba(124, 196, 255, 0.3);
+            border-radius: 999px;
+            padding: 6px 12px;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: #7df2b2;
+            font-variant-numeric: tabular-nums;
+            display: none;
+            flex-shrink: 0;
+        }
+
+        .pilula-fps.visivel { display: inline-flex; align-items: center; }
 
         .btn-redondo {
             pointer-events: auto;
             min-width: 48px;
             min-height: 48px;
-            padding: 0 18px;
+            padding: 0 16px;
             border-radius: 999px;
             border: 1px solid rgba(255, 255, 255, 0.16);
             background: rgba(16, 22, 30, 0.78);
@@ -122,12 +288,56 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 8px;
+            gap: 6px;
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
-            transition: transform 0.1s, background 0.15s;
+            transition: transform 0.1s, background 0.15s, opacity 0.15s;
+            flex-shrink: 0;
         }
 
+        .btn-redondo.icone-so { padding: 0; width: 48px; font-size: 1.15rem; }
         .btn-redondo:active { transform: scale(0.95); background: rgba(34, 48, 66, 0.92); }
+        .btn-redondo:disabled { opacity: 0.38; pointer-events: none; }
+
+        /* Seletor rápido de pincel (abre ao tocar na pílula do pincel) */
+        #barraPinceisRapida {
+            position: fixed;
+            top: max(68px, calc(env(safe-area-inset-top) + 58px));
+            left: max(12px, env(safe-area-inset-left));
+            right: max(12px, env(safe-area-inset-right));
+            display: none;
+            flex-wrap: wrap;
+            gap: 8px;
+            z-index: 32;
+            pointer-events: none;
+        }
+
+        #barraPinceisRapida.aberta { display: flex; }
+
+        .btn-pincel-rapido {
+            pointer-events: auto;
+            min-height: 48px;
+            padding: 0 16px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            background: rgba(16, 22, 30, 0.86);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            color: #dce7f2;
+            font-size: 0.86rem;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+        }
+
+        .btn-pincel-rapido.ativo {
+            background: rgba(74, 168, 255, 0.88);
+            border-color: #cde8ff;
+            color: #0b141d;
+        }
+
+        @media (max-width: 720px) {
+            #infoMira { display: none; }
+        }
 
         /* Analógico flutuante esquerdo */
         #analogico {
@@ -181,15 +391,15 @@
 
         .btn-acao-grande {
             pointer-events: auto;
-            width: 72px;
-            height: 72px;
+            width: 74px;
+            height: 74px;
             border-radius: 50%;
             border: 2px solid rgba(255, 255, 255, 0.26);
-            background: rgba(18, 26, 36, 0.72);
+            background: rgba(18, 26, 36, 0.74);
             backdrop-filter: blur(8px);
             -webkit-backdrop-filter: blur(8px);
             color: #ffffff;
-            font-size: 0.78rem;
+            font-size: 0.76rem;
             font-weight: 700;
             display: flex;
             flex-direction: column;
@@ -200,9 +410,9 @@
             touch-action: none;
         }
 
-        .btn-acao-grande .icone { font-size: 1.35rem; line-height: 1; }
-        .btn-acao-grande.subir.ativo { background: rgba(46, 178, 120, 0.85); border-color: #9bf5cb; }
-        .btn-acao-grande.descer.ativo { background: rgba(224, 112, 68, 0.85); border-color: #ffd0bc; }
+        .btn-acao-grande .icone { font-size: 1.3rem; line-height: 1; }
+        .btn-acao-grande.subir.ativo { background: rgba(46, 178, 120, 0.86); border-color: #9bf5cb; }
+        .btn-acao-grande.descer.ativo { background: rgba(224, 112, 68, 0.86); border-color: #ffd0bc; }
 
         .btn-cam-pequeno {
             pointer-events: auto;
@@ -232,7 +442,7 @@
             bottom: max(10px, env(safe-area-inset-bottom));
             transform: translateX(-50%);
             max-width: calc(100vw - 24px);
-            background: rgba(14, 20, 28, 0.7);
+            background: rgba(14, 20, 28, 0.72);
             backdrop-filter: blur(8px);
             -webkit-backdrop-filter: blur(8px);
             border: 1px solid rgba(255, 255, 255, 0.12);
@@ -253,7 +463,7 @@
             left: 50%;
             top: max(72px, calc(env(safe-area-inset-top) + 60px));
             transform: translateX(-50%) translateY(-10px);
-            background: rgba(16, 22, 30, 0.9);
+            background: rgba(16, 22, 30, 0.92);
             border: 1px solid rgba(255, 255, 255, 0.18);
             border-radius: 16px;
             padding: 10px 18px;
@@ -268,6 +478,50 @@
         }
 
         #aviso.visivel { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+        /* Aviso de erro crítico (aparece mesmo se o editor não abrir) */
+        #caixaErro {
+            position: fixed;
+            left: 50%;
+            bottom: max(20px, env(safe-area-inset-bottom));
+            transform: translateX(-50%);
+            width: min(94vw, 420px);
+            background: rgba(52, 18, 22, 0.96);
+            border: 1px solid rgba(255, 130, 130, 0.55);
+            border-radius: 20px;
+            padding: 16px;
+            display: none;
+            flex-direction: column;
+            gap: 12px;
+            z-index: 9999;
+            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+        }
+
+        #caixaErro.visivel { display: flex; }
+
+        .erro-titulo { font-size: 0.95rem; font-weight: 700; color: #ffb4b4; }
+        #textoErro { font-size: 0.84rem; color: #ffecec; line-height: 1.35; word-break: break-word; }
+
+        .erro-botoes { display: flex; gap: 10px; }
+
+        .btn-erro {
+            flex: 1;
+            min-height: 48px;
+            border-radius: 14px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            background: #ff6b6b;
+            color: #1c080a;
+            font-size: 0.9rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .btn-erro.sec {
+            flex: 0 0 auto;
+            padding: 0 16px;
+            background: rgba(255, 255, 255, 0.12);
+            color: #ffffff;
+        }
 
         /* Menu lateral arredondado */
         #fundoMenu {
@@ -311,9 +565,21 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
+            gap: 8px;
         }
 
+        .menu-titulo-grupo { display: flex; align-items: center; gap: 8px; }
         .menu-cabecalho h2 { font-size: 1.08rem; font-weight: 700; }
+
+        .badge-versao {
+            background: rgba(124, 196, 255, 0.2);
+            border: 1px solid rgba(124, 196, 255, 0.45);
+            color: #9dd4ff;
+            border-radius: 999px;
+            padding: 3px 10px;
+            font-size: 0.76rem;
+            font-weight: 700;
+        }
 
         .secao-menu {
             background: rgba(255, 255, 255, 0.04);
@@ -386,7 +652,10 @@
 
         .linha-switch input { width: 22px; height: 22px; accent-color: #7cc4ff; }
 
+        .linha-dupla { display: flex; gap: 10px; }
+
         .btn-menu {
+            flex: 1;
             min-height: 48px;
             border-radius: 14px;
             border: 1px solid rgba(255, 255, 255, 0.14);
@@ -395,7 +664,7 @@
             font-size: 0.9rem;
             font-weight: 600;
             cursor: pointer;
-            padding: 0 16px;
+            padding: 0 14px;
             text-decoration: none;
             display: inline-flex;
             align-items: center;
@@ -403,6 +672,7 @@
         }
 
         .btn-menu:active { transform: scale(0.98); }
+        .btn-menu:disabled { opacity: 0.4; pointer-events: none; }
         .btn-menu.secundario { background: rgba(255, 255, 255, 0.07); }
 
         .rodape-menu {
@@ -417,7 +687,19 @@
         "imports": {
             "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
             "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-            "simplex-noise": "https://cdn.jsdelivr.net/npm/simplex-noise@4.0.3/+esm"
+            "simplex-noise": "https://cdn.jsdelivr.net/npm/simplex-noise@4.0.3/+esm",
+            "./js/forja.js": "./js/forja.js?v=0.2.0",
+            "./js/mapa.js": "./js/mapa.js?v=0.2.0",
+            "./js/comandos.js": "./js/comandos.js?v=0.2.0",
+            "./js/cena.js": "./js/cena.js?v=0.2.0",
+            "./js/terrenoBlocos.js": "./js/terrenoBlocos.js?v=0.2.0",
+            "./js/camera.js": "./js/camera.js?v=0.2.0",
+            "./js/controles.js": "./js/controles.js?v=0.2.0",
+            "./js/pinceis.js": "./js/pinceis.js?v=0.2.0",
+            "./js/historico.js": "./js/historico.js?v=0.2.0",
+            "./js/brush.js": "./js/brush.js?v=0.2.0",
+            "./js/noise.js": "./js/noise.js?v=0.2.0",
+            "./js/terrain3d.js": "./js/terrain3d.js?v=0.2.0"
         }
     }
     </script>
@@ -428,12 +710,28 @@
     <div id="mira" aria-hidden="true"></div>
 
     <div class="barra-topo">
-        <div class="pilula">
-            <span class="titulo-app">Forja</span>
-            <span class="info-sutil" id="infoPincel">Subir · 20 m · Força 5 m</span>
-            <span class="info-sutil" id="infoMira">Mira: —</span>
+        <div class="grupo-topo">
+            <div class="pilula">
+                <span class="titulo-app">Forja</span>
+                <button class="btn-pincel-pill" id="infoPincel" type="button">Subir · 20 m · 5 m</button>
+                <span class="info-sutil" id="infoMira">Mira: —</span>
+            </div>
+            <span class="pilula-fps" id="infoFps">60 FPS</span>
         </div>
-        <button class="btn-redondo" id="btnMenu" type="button">Menu</button>
+        <div class="grupo-topo">
+            <button class="btn-redondo icone-so" id="btnDesfazer" type="button" aria-label="Desfazer" title="Desfazer" disabled>↩</button>
+            <button class="btn-redondo icone-so" id="btnRefazer" type="button" aria-label="Refazer" title="Refazer" disabled>↪</button>
+            <button class="btn-redondo" id="btnMenu" type="button">Menu</button>
+        </div>
+    </div>
+
+    <div id="barraPinceisRapida" aria-label="Trocar pincel">
+        <button class="btn-pincel-rapido ativo" data-pincel="subir" type="button">Subir</button>
+        <button class="btn-pincel-rapido" data-pincel="descer" type="button">Descer</button>
+        <button class="btn-pincel-rapido" data-pincel="alisar" type="button">Alisar</button>
+        <button class="btn-pincel-rapido" data-pincel="nivelar" type="button">Nivelar</button>
+        <button class="btn-pincel-rapido" data-pincel="penhasco" type="button">Penhasco</button>
+        <button class="btn-pincel-rapido" data-pincel="ondular" type="button">Ondular</button>
     </div>
 
     <div id="analogico" aria-hidden="true"><div id="analogicoPino"></div></div>
@@ -445,12 +743,12 @@
         </div>
         <div class="coluna-toque">
             <button class="btn-acao-grande subir" id="btnSubir" type="button">
-                <span class="icone">+</span>
-                <span>Subir</span>
+                <span class="icone" id="iconeAcaoPrimaria">+</span>
+                <span id="textoAcaoPrimaria">Subir</span>
             </button>
             <button class="btn-acao-grande descer" id="btnDescer" type="button">
-                <span class="icone">−</span>
-                <span>Descer</span>
+                <span class="icone" id="iconeAcaoSecundaria">−</span>
+                <span id="textoAcaoSecundaria">Descer</span>
             </button>
         </div>
     </div>
@@ -458,15 +756,58 @@
     <div id="barraDicas">Carregando controles...</div>
     <div id="aviso" role="status"></div>
 
+    <div id="caixaErro" role="alert">
+        <div class="erro-titulo">Algo quebrou no Forja</div>
+        <div id="textoErro">Erro inesperado.</div>
+        <div class="erro-botoes">
+            <button class="btn-erro" id="btnCopiarErro" type="button">Copiar erro</button>
+            <button class="btn-erro sec" id="btnFecharErro" type="button">Fechar</button>
+        </div>
+    </div>
+
     <div id="fundoMenu"></div>
     <aside id="painelMenu" aria-label="Menu do Forja">
         <div class="menu-cabecalho">
-            <h2>Menu do Forja</h2>
+            <div class="menu-titulo-grupo">
+                <h2>Menu do Forja</h2>
+                <span class="badge-versao" id="versaoMenu">v0.2.0</span>
+            </div>
             <button class="btn-redondo" id="btnFecharMenu" type="button">Fechar</button>
         </div>
 
         <div class="secao-menu">
-            <span class="secao-titulo">Câmera</span>
+            <span class="secao-titulo">Pincel</span>
+            <div class="campo">
+                <label>Tipo de pincel</label>
+                <select id="cfgPincel">
+                    <option value="subir">1 · Subir</option>
+                    <option value="descer">2 · Descer</option>
+                    <option value="alisar">3 · Alisar</option>
+                    <option value="nivelar">4 · Nivelar</option>
+                    <option value="penhasco">5 · Penhasco</option>
+                    <option value="ondular">6 · Ondular</option>
+                </select>
+            </div>
+            <div class="campo">
+                <label>Tamanho <span class="val" id="valRaio">20 m</span></label>
+                <input type="range" id="cfgRaio" min="2" max="150" step="1" value="20">
+            </div>
+            <div class="campo">
+                <label>Força <span class="val" id="valForca">5 m</span></label>
+                <input type="range" id="cfgForca" min="1" max="50" step="1" value="5">
+            </div>
+            <div class="campo">
+                <label>Borda suave <span class="val" id="valBorda">50%</span></label>
+                <input type="range" id="cfgBorda" min="0" max="100" step="5" value="50">
+            </div>
+            <div class="linha-dupla">
+                <button class="btn-menu secundario" id="btnMenuDesfazer" type="button" disabled>↩ Desfazer</button>
+                <button class="btn-menu secundario" id="btnMenuRefazer" type="button" disabled>↪ Refazer</button>
+            </div>
+        </div>
+
+        <div class="secao-menu">
+            <span class="secao-titulo">Câmera e Tela</span>
             <div class="campo">
                 <label>Velocidade <span class="val" id="valVelocidade">45 m/s</span></label>
                 <input type="range" id="cfgVelocidade" min="10" max="150" step="5" value="45">
@@ -479,25 +820,10 @@
                 <span>Inverter eixo vertical</span>
                 <input type="checkbox" id="cfgInverterY">
             </label>
-        </div>
-
-        <div class="secao-menu">
-            <span class="secao-titulo">Pincel (prévia do círculo)</span>
-            <div class="campo">
-                <label>Tamanho <span class="val" id="valRaio">20 m</span></label>
-                <input type="range" id="cfgRaio" min="2" max="150" step="1" value="20">
-            </div>
-            <div class="campo">
-                <label>Tipo de pincel</label>
-                <select id="cfgPincel">
-                    <option value="subir">1 · Subir</option>
-                    <option value="descer">2 · Descer</option>
-                    <option value="alisar">3 · Alisar</option>
-                    <option value="nivelar">4 · Nivelar</option>
-                    <option value="penhasco">5 · Penhasco</option>
-                    <option value="ondular">6 · Ondular</option>
-                </select>
-            </div>
+            <label class="linha-switch">
+                <span>Mostrar FPS</span>
+                <input type="checkbox" id="cfgFps">
+            </label>
         </div>
 
         <div class="secao-menu">
@@ -526,10 +852,10 @@
         <a class="btn-menu secundario" href="antigo.html">Abrir tela antiga</a>
 
         <p class="rodape-menu">
-            Forja · Baseado no Height Map Generator (ergin3d, licença MIT).
+            Forja v0.2.0 · Baseado no Height Map Generator (ergin3d, licença MIT).
         </p>
     </aside>
 
-    <script type="module" src="js/forja.js"></script>
+    <script type="module" src="js/forja.js?v=0.2.0"></script>
 </body>
 </html>
