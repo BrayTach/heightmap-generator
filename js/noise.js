@@ -11,6 +11,29 @@ function mulberry32(seed) {
     };
 }
 
+/** Cria uma função de ruído Simplex 2D com semente fixa. */
+export function criarRuido2D(semente) {
+    return createNoise2D(mulberry32(semente));
+}
+
+/** Amostra ruído fractal (fBm) em [-1, 1] numa coordenada (x, z). */
+export function amostrarRuidoFbm(noise2D, x, z, escala, oitavas = 3, persistencia = 0.5, lacunaridade = 2.0) {
+    let total = 0;
+    let amplitude = 1;
+    let frequencia = 1;
+    let maxAmplitude = 0;
+    const invEscala = 1 / Math.max(1, escala);
+
+    for (let o = 0; o < oitavas; o++) {
+        total += noise2D(x * invEscala * frequencia, z * invEscala * frequencia) * amplitude;
+        maxAmplitude += amplitude;
+        amplitude *= persistencia;
+        frequencia *= lacunaridade;
+    }
+
+    return maxAmplitude > 0 ? total / maxAmplitude : 0;
+}
+
 /**
  * Generate a height map using fractal Brownian motion (fBm).
  * @param {Object} params
@@ -19,8 +42,7 @@ function mulberry32(seed) {
 export function generateHeightMap(params) {
     const { seed, mapSize, octaves, persistence, lacunarity, scale, panX, panY } = params;
 
-    const prng = mulberry32(seed);
-    const noise2D = createNoise2D(prng);
+    const noise2D = criarRuido2D(seed);
 
     const data = new Float32Array(mapSize * mapSize);
     let min = Infinity;
@@ -28,21 +50,15 @@ export function generateHeightMap(params) {
 
     for (let y = 0; y < mapSize; y++) {
         for (let x = 0; x < mapSize; x++) {
-            let total = 0;
-            let amplitude = 1;
-            let frequency = 1;
-            let maxAmplitude = 0;
-
-            for (let o = 0; o < octaves; o++) {
-                const sx = ((x + panX) / scale) * frequency;
-                const sy = ((y + panY) / scale) * frequency;
-                total += noise2D(sx, sy) * amplitude;
-                maxAmplitude += amplitude;
-                amplitude *= persistence;
-                frequency *= lacunarity;
-            }
-
-            const value = total / maxAmplitude; // [-1, 1]
+            const value = amostrarRuidoFbm(
+                noise2D,
+                x + panX,
+                y + panY,
+                scale,
+                octaves,
+                persistence,
+                lacunaridade
+            );
             const idx = y * mapSize + x;
             data[idx] = value;
 
