@@ -50,11 +50,10 @@ export function initScene(container) {
     // Animation loop
     function animate() {
         requestAnimationFrame(animate);
-        resize(container); // ensure size stays in sync every frame
+        resize(container);
         controls.update();
         renderer.render(scene, camera);
     }
-    // Defer first frame so layout is settled
     requestAnimationFrame(animate);
 }
 
@@ -73,7 +72,7 @@ function resize(container) {
  * Color palettes: each has a water gradient and terrain gradient stops.
  * Terrain stops are [threshold, colorFrom, colorTo].
  */
-const COLOR_PALETTES = {
+export const COLOR_PALETTES = {
     default: {
         water: [0x0a4a6e, 0x2389c7],
         terrain: [
@@ -149,7 +148,7 @@ const COLOR_PALETTES = {
 };
 
 let activeColorPreset = 'default';
-let colorMode = 'height'; // 'height', 'slope', 'blend'
+let colorMode = 'height';
 
 /** Set the active color palette by name. */
 export function setColorPreset(name) {
@@ -164,15 +163,14 @@ export function setColorMode(mode) {
 /**
  * Get terrain color for a given normalized height value.
  */
-function getTerrainColor(h, waterLevel) {
-    const palette = COLOR_PALETTES[activeColorPreset] || COLOR_PALETTES.default;
+export function getTerrainColor(h, waterLevel, presetName = activeColorPreset) {
+    const palette = COLOR_PALETTES[presetName] || COLOR_PALETTES.default;
 
     if (h <= waterLevel) {
         const t = waterLevel > 0 ? h / waterLevel : 0;
         return lerpColor(palette.water[0], palette.water[1], t);
     }
 
-    // Remap above-water height to [0, 1]
     const t = (h - waterLevel) / (1 - waterLevel);
 
     const stops = palette.terrain;
@@ -184,7 +182,6 @@ function getTerrainColor(h, waterLevel) {
         }
         prev = threshold;
     }
-    // Fallback to last stop
     const last = stops[stops.length - 1];
     return lerpColor(last[1], last[2], 1);
 }
@@ -200,25 +197,20 @@ function lerpColor(c1, c2, t) {
 }
 
 /**
- * Get slope-based color. Flat faces (normal pointing up) get grass/low colors,
- * steep faces (normal pointing sideways) get rock/cliff colors.
- * slope: 0 = flat, 1 = vertical cliff
+ * Get slope-based color. Flat faces get grass/low colors, steep faces get rock colors.
  */
-function getSlopeColor(slope, h, waterLevel) {
-    const palette = COLOR_PALETTES[activeColorPreset] || COLOR_PALETTES.default;
+export function getSlopeColor(slope, h, waterLevel, presetName = activeColorPreset) {
+    const palette = COLOR_PALETTES[presetName] || COLOR_PALETTES.default;
 
     if (h <= waterLevel) {
         const t = waterLevel > 0 ? h / waterLevel : 0;
         return lerpColor(palette.water[0], palette.water[1], t);
     }
 
-    // Flat color (low slope) — use first terrain stop
     const flatColor = lerpColor(palette.terrain[0][1], palette.terrain[0][2], 0.5);
-    // Steep color (high slope) — use third/fourth terrain stop (rock-like)
     const steepIdx = Math.min(palette.terrain.length - 1, 2);
     const steepColor = lerpColor(palette.terrain[steepIdx][1], palette.terrain[steepIdx][2], 0.5);
 
-    // Blend based on slope
     return {
         r: flatColor.r + (steepColor.r - flatColor.r) * slope,
         g: flatColor.g + (steepColor.g - flatColor.g) * slope,
@@ -232,7 +224,6 @@ function getSlopeColor(slope, h, waterLevel) {
 export function updateTerrain(heightData, params) {
     const { mapSize, heightMultiplier, waterLevel } = params;
 
-    // Dispose old mesh
     if (terrainMesh) {
         terrainMesh.geometry.dispose();
         terrainMesh.material.dispose();
@@ -245,17 +236,14 @@ export function updateTerrain(heightData, params) {
 
     const positions = geometry.attributes.position.array;
 
-    // First pass: set vertex heights
     for (let i = 0; i < mapSize * mapSize; i++) {
         const h = heightData[i];
         const displayH = h < waterLevel ? waterLevel : h;
         positions[i * 3 + 1] = displayH * heightMultiplier;
     }
 
-    // Compute normals BEFORE coloring (needed for slope mode)
     geometry.computeVertexNormals();
 
-    // Second pass: assign colors based on mode
     const colors = new Float32Array(positions.length);
     const normals = geometry.attributes.normal.array;
 
@@ -266,17 +254,13 @@ export function updateTerrain(heightData, params) {
         if (colorMode === 'height') {
             color = getTerrainColor(h, waterLevel);
         } else {
-            // Normal Y component: 1 = flat, 0 = vertical
             const ny = normals[i * 3 + 1];
-            const slope = 1 - Math.max(0, ny); // 0 = flat, 1 = cliff
-
-            // Smooth the slope curve for more natural look
-            const smoothSlope = slope * slope * (3 - 2 * slope); // smoothstep
+            const slope = 1 - Math.max(0, ny);
+            const smoothSlope = slope * slope * (3 - 2 * slope);
 
             if (colorMode === 'slope') {
                 color = getSlopeColor(smoothSlope, h, waterLevel);
             } else {
-                // blend mode: mix height and slope coloring
                 const heightColor = getTerrainColor(h, waterLevel);
                 const slopeColor = getSlopeColor(smoothSlope, h, waterLevel);
                 const blendFactor = smoothSlope;
