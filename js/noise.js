@@ -57,7 +57,7 @@ export function generateHeightMap(params) {
                 scale,
                 octaves,
                 persistence,
-                lacunaridade
+                lacunarity
             );
             const idx = y * mapSize + x;
             data[idx] = value;
