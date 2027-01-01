@@ -1,4 +1,4 @@
-import { createNoise2D } from 'simplex-noise';
+import { createNoise2D } from 'https://cdn.jsdelivr.net/npm/simplex-noise@4.0.3/+esm';
 
 /**
  * Apply a terrain filter to heightData in-place.
@@ -23,13 +23,22 @@ export function applyFilter(data, size, type, strength) {
     }
 }
 
-function idx(x, y, size) {
-    return Math.max(0, Math.min(size - 1, y)) * size + Math.max(0, Math.min(size - 1, x));
+function idx(x, y, width, height = width) {
+    const cx = x < 0 ? 0 : (x >= width ? width - 1 : x);
+    const cy = y < 0 ? 0 : (y >= height ? height - 1 : y);
+    return cy * width + cx;
 }
 
-/**
- * Gaussian-like blur — averages neighbors. Multiple passes for stronger effect.
- */
+function mulberry32(seed) {
+    let s = seed | 0;
+    return function () {
+        s = (s + 0x6d2b79f5) | 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
 function smooth(data, size, strength) {
     const passes = Math.max(1, Math.round(strength * 8));
     const copy = new Float32Array(data.length);
@@ -53,12 +62,9 @@ function smooth(data, size, strength) {
     }
 }
 
-/**
- * Sharpen — enhances edges by subtracting blurred version.
- */
 function sharpen(data, size, strength) {
     const blurred = new Float32Array(data);
-    smooth(blurred, size, 0.2); // light blur
+    smooth(blurred, size, 0.2);
 
     const amount = strength * 2;
     for (let i = 0; i < data.length; i++) {
@@ -67,60 +73,64 @@ function sharpen(data, size, strength) {
 }
 
 /**
- * Thermal erosion — material flows from steep to low neighbors.
- * Uses its own UI settings for iterations, talus, transfer rate, and radius.
+ * Erosão térmica (encosta) sem dependência de DOM — roda tanto na página quanto em Web Worker.
+ * Aceita grade retangular (width x height) e opcionalmente acumula deposição em `sedimento`.
  */
-function erode(data, size, strength) {
-    const iterations = parseInt(document.getElementById('erodeIterations').value, 10);
-    const talus = parseFloat(document.getElementById('erodeTalus').value);
-    const transferRate = parseFloat(document.getElementById('erodeTransfer').value);
-    const radius = parseInt(document.getElementById('erodeRadius').value, 10);
+export function erosaoTermica(data, width, height = width, opts = {}) {
+    const iterations = opts.iterations ?? 10;
+    const talus = opts.talus ?? 0.004;
+    const transferRate = opts.transferRate ?? 0.3;
+    const radius = opts.radius ?? 1;
+    const strength = opts.strength ?? 0.5;
+    const sedimento = opts.sedimento || null;
 
     const passes = Math.max(1, Math.round(iterations * strength));
+    const offsets = [];
+    for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            if (dx * dx + dy * dy <= radius * radius) {
+                offsets.push([dx, dy]);
+            }
+        }
+    }
+
+    const lowIdx = new Int32Array(offsets.length);
+    const lowDrop = new Float32Array(offsets.length);
 
     for (let p = 0; p < passes; p++) {
-        for (let y = radius; y < size - radius; y++) {
-            for (let x = radius; x < size - radius; x++) {
-                const ci = idx(x, y, size);
+        for (let y = radius; y < height - radius; y++) {
+            const lin = y * width;
+            for (let x = radius; x < width - radius; x++) {
+                const ci = lin + x;
                 const h = data[ci];
 
-                // Find lowest neighbor within radius
                 let minH = h;
-                let minIdx = -1;
-                let neighborCount = 0;
-                const lowerNeighbors = [];
+                let count = 0;
+                let totalDrop = 0;
 
-                for (let dy = -radius; dy <= radius; dy++) {
-                    for (let dx = -radius; dx <= radius; dx++) {
-                        if (dx === 0 && dy === 0) continue;
-                        if (dx * dx + dy * dy > radius * radius) continue;
-                        const ni = idx(x + dx, y + dy, size);
-                        neighborCount++;
-                        if (data[ni] < h) {
-                            lowerNeighbors.push({ idx: ni, h: data[ni] });
-                        }
-                        if (data[ni] < minH) {
-                            minH = data[ni];
-                            minIdx = ni;
-                        }
+                for (let k = 0; k < offsets.length; k++) {
+                    const ni = (y + offsets[k][1]) * width + (x + offsets[k][0]);
+                    const nh = data[ni];
+                    if (nh < h) {
+                        const drop = h - nh;
+                        lowIdx[count] = ni;
+                        lowDrop[count] = drop;
+                        count++;
+                        totalDrop += drop;
+                        if (nh < minH) minH = nh;
                     }
                 }
 
                 const diff = h - minH;
-                if (diff > talus && minIdx >= 0) {
-                    // Distribute sediment to lower neighbors proportionally
-                    const totalDrop = lowerNeighbors.reduce((s, n) => s + (h - n.h), 0);
-                    const transfer = diff * transferRate * strength;
-
-                    if (totalDrop > 0) {
-                        data[ci] -= transfer;
-                        for (const n of lowerNeighbors) {
-                            const share = (h - n.h) / totalDrop;
-                            data[n.idx] += transfer * share;
-                        }
-                    } else {
-                        data[ci] -= transfer;
-                        data[minIdx] += transfer;
+                if (diff > talus && count > 0 && totalDrop > 0) {
+                    const transfer = (diff - talus) * transferRate * strength;
+                    data[ci] -= transfer;
+                    for (let k = 0; k < count; k++) {
+                        const share = (lowDrop[k] / totalDrop) * transfer;
+                        const ni = lowIdx[k];
+                        data[ni] += share;
+                        if (sedimento) sedimento[ni] += share * 18;
                     }
                 }
             }
@@ -128,9 +138,14 @@ function erode(data, size, strength) {
     }
 }
 
-/**
- * Terrace — quantizes heights into steps like rice paddies.
- */
+function erode(data, size, strength) {
+    const iterations = parseInt(document.getElementById('erodeIterations').value, 10);
+    const talus = parseFloat(document.getElementById('erodeTalus').value);
+    const transferRate = parseFloat(document.getElementById('erodeTransfer').value);
+    const radius = parseInt(document.getElementById('erodeRadius').value, 10);
+    erosaoTermica(data, size, size, { iterations, talus, transferRate, radius, strength });
+}
+
 function terrace(data, size, strength) {
     const levels = Math.max(2, Math.round(3 + strength * 15));
     for (let i = 0; i < data.length; i++) {
@@ -140,22 +155,15 @@ function terrace(data, size, strength) {
     }
 }
 
-/**
- * Ridged — creates sharp ridgelines from the noise (abs + invert).
- */
 function ridged(data, size, strength) {
     for (let i = 0; i < data.length; i++) {
         const original = data[i];
-        // Map to [-1,1], take abs, invert, map back to [0,1]
         const centered = original * 2 - 1;
         const ridge = 1 - Math.abs(centered);
         data[i] = original + (ridge - original) * strength;
     }
 }
 
-/**
- * Invert — flips heights (valleys become peaks).
- */
 function invert(data, size, strength) {
     for (let i = 0; i < data.length; i++) {
         const inverted = 1 - data[i];
@@ -163,9 +171,6 @@ function invert(data, size, strength) {
     }
 }
 
-/**
- * Clamp extremes — pushes values toward mid-range, reducing extreme peaks/valleys.
- */
 function clamp(data, size, strength) {
     const low = strength * 0.3;
     const high = 1 - strength * 0.3;
@@ -178,9 +183,6 @@ function clamp(data, size, strength) {
     }
 }
 
-/**
- * Normalize — stretches the height range to fill full [0,1].
- */
 function normalize(data, size, strength) {
     let min = Infinity, max = -Infinity;
     for (let i = 0; i < data.length; i++) {
@@ -194,21 +196,6 @@ function normalize(data, size, strength) {
     }
 }
 
-// Mulberry32 seeded PRNG
-function mulberry32(seed) {
-    return function () {
-        seed |= 0;
-        seed = (seed + 0x6d2b79f5) | 0;
-        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-}
-
-/**
- * Add noise — overlays fractal simplex noise on the existing terrain
- * using its own seed, octaves, scale, persistence, and lacunarity.
- */
 function addNoise(data, size, strength) {
     const nSeed = parseInt(document.getElementById('noiseSeed').value, 10) || 0;
     const nOctaves = parseInt(document.getElementById('noiseOctaves').value, 10);
@@ -235,60 +222,179 @@ function addNoise(data, size, strength) {
                 frequency *= nLacunarity;
             }
 
-            const noiseVal = total / maxAmplitude; // [-1, 1]
-            const idx = y * size + x;
-            data[idx] = Math.max(0, Math.min(1, data[idx] + noiseVal * strength * 0.5));
+            const noiseVal = total / maxAmplitude;
+            const i = y * size + x;
+            data[i] = Math.max(0, Math.min(1, data[i] + noiseVal * strength * 0.5));
         }
     }
 }
 
-/**
- * Get height at a fractional position using bilinear interpolation.
- */
-function sampleHeight(data, size, x, y) {
-    const x0 = Math.floor(x), y0 = Math.floor(y);
-    const x1 = Math.min(x0 + 1, size - 1), y1 = Math.min(y0 + 1, size - 1);
-    const fx = x - x0, fy = y - y0;
+function sampleHeightRect(data, width, height, x, y) {
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const cx0 = x0 < 0 ? 0 : (x0 >= width ? width - 1 : x0);
+    const cy0 = y0 < 0 ? 0 : (y0 >= height ? height - 1 : y0);
+    const x1 = cx0 + 1 < width ? cx0 + 1 : width - 1;
+    const y1 = cy0 + 1 < height ? cy0 + 1 : height - 1;
+    const fx = x - x0;
+    const fy = y - y0;
 
-    const cx0 = Math.max(0, Math.min(size - 1, x0));
-    const cy0 = Math.max(0, Math.min(size - 1, y0));
-
-    const h00 = data[cy0 * size + cx0];
-    const h10 = data[cy0 * size + x1];
-    const h01 = data[y1 * size + cx0];
-    const h11 = data[y1 * size + x1];
+    const h00 = data[cy0 * width + cx0];
+    const h10 = data[cy0 * width + x1];
+    const h01 = data[y1 * width + cx0];
+    const h11 = data[y1 * width + x1];
 
     return h00 * (1 - fx) * (1 - fy) + h10 * fx * (1 - fy) + h01 * (1 - fx) * fy + h11 * fx * fy;
 }
 
-/**
- * Compute terrain gradient at a fractional position.
- * Returns { gx, gy } pointing in the direction of steepest descent.
- */
-function computeGradient(data, size, x, y) {
-    const x0 = Math.floor(x), y0 = Math.floor(y);
-    const x1 = Math.min(x0 + 1, size - 1), y1 = Math.min(y0 + 1, size - 1);
-    const fx = x - x0, fy = y - y0;
+function computeGradientRect(data, width, height, x, y) {
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const cx0 = x0 < 0 ? 0 : (x0 >= width ? width - 1 : x0);
+    const cy0 = y0 < 0 ? 0 : (y0 >= height ? height - 1 : y0);
+    const x1 = cx0 + 1 < width ? cx0 + 1 : width - 1;
+    const y1 = cy0 + 1 < height ? cy0 + 1 : height - 1;
+    const fx = x - x0;
+    const fy = y - y0;
 
-    const cx0 = Math.max(0, Math.min(size - 1, x0));
-    const cy0 = Math.max(0, Math.min(size - 1, y0));
+    const h00 = data[cy0 * width + cx0];
+    const h10 = data[cy0 * width + x1];
+    const h01 = data[y1 * width + cx0];
+    const h11 = data[y1 * width + x1];
 
-    const h00 = data[cy0 * size + cx0];
-    const h10 = data[cy0 * size + x1];
-    const h01 = data[y1 * size + cx0];
-    const h11 = data[y1 * size + x1];
-
-    // Gradient via bilinear interpolation partial derivatives
-    const gx = (h10 - h00) * (1 - fy) + (h11 - h01) * fy;
-    const gy = (h01 - h00) * (1 - fx) + (h11 - h10) * fx;
-
-    return { gx, gy };
+    return {
+        gx: (h10 - h00) * (1 - fy) + (h11 - h01) * fy,
+        gy: (h01 - h00) * (1 - fx) + (h11 - h10) * fx,
+    };
 }
 
 /**
- * Hydraulic (river) erosion — simulates water droplets flowing downhill,
- * eroding terrain and depositing sediment to carve realistic river channels.
+ * Erosão hídrica (água cavando vales e acumulando terra fina embaixo) sem dependência de DOM.
+ * Aceita grade retangular (width x height) e opcionalmente acumula deposição em `sedimento`.
  */
+export function erosaoHidraulica(data, width, height = width, opts = {}) {
+    if (width < 4 || height < 4) return;
+    const numDroplets = opts.numDroplets ?? 10000;
+    const maxLife = opts.maxLife ?? 65;
+    const inertia = opts.inertia ?? 0.12;
+    const sedimentCap = opts.sedimentCap ?? 6;
+    const erosionRate = opts.erosionRate ?? 0.08;
+    const depositRate = opts.depositRate ?? 0.12;
+    const evapRate = opts.evapRate ?? 0.02;
+    const radius = opts.radius ?? 2;
+    const seed = opts.seed ?? 42;
+    const sedimento = opts.sedimento || null;
+
+    // Pré-calcula pesos do pincel de erosão para ficar leve no celular
+    const brushDx = [];
+    const brushDy = [];
+    const brushW = [];
+    let somaW = 0;
+    for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+            const d = Math.hypot(dx, dy);
+            if (d <= radius) {
+                const w = Math.max(0.01, radius - d + 0.25);
+                brushDx.push(dx);
+                brushDy.push(dy);
+                brushW.push(w);
+                somaW += w;
+            }
+        }
+    }
+    for (let i = 0; i < brushW.length; i++) brushW[i] /= somaW;
+
+    const rng = mulberry32(seed);
+    const maxX = width - 2;
+    const maxY = height - 2;
+
+    for (let drop = 0; drop < numDroplets; drop++) {
+        let posX = rng() * (width - 3) + 1;
+        let posY = rng() * (height - 3) + 1;
+        let dirX = 0;
+        let dirY = 0;
+        let speed = 1;
+        let water = 1;
+        let sediment = 0;
+
+        for (let step = 0; step < maxLife; step++) {
+            const xi = Math.floor(posX);
+            const yi = Math.floor(posY);
+
+            const grad = computeGradientRect(data, width, height, posX, posY);
+            dirX = dirX * inertia - grad.gx * (1 - inertia);
+            dirY = dirY * inertia - grad.gy * (1 - inertia);
+
+            const len = Math.hypot(dirX, dirY);
+            if (len > 0.0001) {
+                dirX /= len;
+                dirY /= len;
+            } else {
+                const ang = rng() * Math.PI * 2;
+                dirX = Math.cos(ang);
+                dirY = Math.sin(ang);
+            }
+
+            const newX = posX + dirX;
+            const newY = posY + dirY;
+            if (newX < 1 || newX >= maxX || newY < 1 || newY >= maxY) break;
+
+            const oldH = sampleHeightRect(data, width, height, posX, posY);
+            const newH = sampleHeightRect(data, width, height, newX, newY);
+            const deltaH = newH - oldH;
+            const capacity = Math.max(-deltaH, 0.002) * speed * water * sedimentCap;
+
+            if (sediment > capacity || deltaH > 0) {
+                const dep = deltaH > 0
+                    ? Math.min(sediment, deltaH)
+                    : (sediment - capacity) * depositRate;
+                sediment -= dep;
+
+                const fx = posX - xi;
+                const fy = posY - yi;
+                const w00 = (1 - fx) * (1 - fy);
+                const w10 = fx * (1 - fy);
+                const w01 = (1 - fx) * fy;
+                const w11 = fx * fy;
+                const i00 = yi * width + xi;
+                data[i00] += dep * w00;
+                data[i00 + 1] += dep * w10;
+                data[i00 + width] += dep * w01;
+                data[i00 + width + 1] += dep * w11;
+
+                if (sedimento) {
+                    const s = dep * 65;
+                    sedimento[i00] += s * w00;
+                    sedimento[i00 + 1] += s * w10;
+                    sedimento[i00 + width] += s * w01;
+                    sedimento[i00 + width + 1] += s * w11;
+                }
+            } else {
+                const erodeAmt = Math.min((capacity - sediment) * erosionRate, -deltaH);
+                for (let k = 0; k < brushW.length; k++) {
+                    const ex = xi + brushDx[k];
+                    const ey = yi + brushDy[k];
+                    if (ex < 0 || ex >= width || ey < 0 || ey >= height) continue;
+                    const ei = ey * width + ex;
+                    data[ei] = Math.max(0, data[ei] - erodeAmt * brushW[k]);
+                }
+                sediment += erodeAmt;
+            }
+
+            speed = Math.sqrt(Math.max(0, speed * speed - deltaH * 4));
+            water *= (1 - evapRate);
+            posX = newX;
+            posY = newY;
+            if (water < 0.005 || speed < 0.005) break;
+        }
+    }
+
+    for (let i = 0; i < data.length; i++) {
+        if (data[i] < 0) data[i] = 0;
+        else if (data[i] > 1) data[i] = 1;
+    }
+}
+
 function hydraulic(data, size, strength) {
     const numDroplets = parseInt(document.getElementById('hydDroplets').value, 10);
     const maxLife = parseInt(document.getElementById('hydLife').value, 10);
@@ -298,113 +404,7 @@ function hydraulic(data, size, strength) {
     const depositRate = parseFloat(document.getElementById('hydDeposit').value);
     const evapRate = parseFloat(document.getElementById('hydEvaporation').value);
     const radius = parseInt(document.getElementById('hydRadius').value, 10);
-
-    const rng = mulberry32(42);
-
-    for (let drop = 0; drop < numDroplets; drop++) {
-        // Random starting position
-        let posX = rng() * (size - 2) + 1;
-        let posY = rng() * (size - 2) + 1;
-        let dirX = 0, dirY = 0;
-        let speed = 1;
-        let water = 1;
-        let sediment = 0;
-
-        for (let step = 0; step < maxLife; step++) {
-            const xi = Math.floor(posX), yi = Math.floor(posY);
-
-            // Compute gradient
-            const grad = computeGradient(data, size, posX, posY);
-
-            // Update direction with inertia
-            dirX = dirX * inertia - grad.gx * (1 - inertia);
-            dirY = dirY * inertia - grad.gy * (1 - inertia);
-
-            // Normalize direction
-            const len = Math.sqrt(dirX * dirX + dirY * dirY);
-            if (len > 0.0001) {
-                dirX /= len;
-                dirY /= len;
-            } else {
-                // Random direction if flat
-                const angle = rng() * Math.PI * 2;
-                dirX = Math.cos(angle);
-                dirY = Math.sin(angle);
-            }
-
-            // Move droplet
-            const newX = posX + dirX;
-            const newY = posY + dirY;
-
-            // Check bounds
-            if (newX < 1 || newX >= size - 2 || newY < 1 || newY >= size - 2) break;
-
-            // Height difference
-            const oldH = sampleHeight(data, size, posX, posY);
-            const newH = sampleHeight(data, size, newX, newY);
-            const deltaH = newH - oldH;
-
-            // Carry capacity based on speed, water, and slope
-            const capacity = Math.max(-deltaH, 0.01) * speed * water * sedimentCap;
-
-            if (sediment > capacity || deltaH > 0) {
-                // Deposit sediment
-                const depositAmount = deltaH > 0
-                    ? Math.min(sediment, deltaH) // Fill up to new height
-                    : (sediment - capacity) * depositRate;
-
-                sediment -= depositAmount;
-
-                // Deposit in area around current position
-                data[yi * size + xi] += depositAmount * 0.25;
-                if (xi + 1 < size) data[yi * size + xi + 1] += depositAmount * 0.25;
-                if (yi + 1 < size) data[(yi + 1) * size + xi] += depositAmount * 0.25;
-                if (xi + 1 < size && yi + 1 < size) data[(yi + 1) * size + xi + 1] += depositAmount * 0.25;
-            } else {
-                // Erode terrain
-                const erodeAmount = Math.min((capacity - sediment) * erosionRate, -deltaH);
-
-                // Erode in radius around drop position
-                let totalWeight = 0;
-                const weights = [];
-                for (let dy = -radius; dy <= radius; dy++) {
-                    for (let dx = -radius; dx <= radius; dx++) {
-                        const ex = xi + dx, ey = yi + dy;
-                        if (ex < 0 || ex >= size || ey < 0 || ey >= size) continue;
-                        const dist = Math.sqrt(dx * dx + dy * dy);
-                        if (dist > radius) continue;
-                        const w = Math.max(0, radius - dist);
-                        weights.push({ x: ex, y: ey, w });
-                        totalWeight += w;
-                    }
-                }
-
-                if (totalWeight > 0) {
-                    for (const { x, y, w } of weights) {
-                        const share = (w / totalWeight) * erodeAmount;
-                        data[y * size + x] = Math.max(0, data[y * size + x] - share);
-                    }
-                    sediment += erodeAmount;
-                }
-            }
-
-            // Update speed from height difference
-            speed = Math.sqrt(Math.max(0, speed * speed + deltaH));
-
-            // Evaporate water
-            water *= (1 - evapRate);
-
-            // Move
-            posX = newX;
-            posY = newY;
-
-            // Die if too slow or dry
-            if (water < 0.001 || speed < 0.001) break;
-        }
-    }
-
-    // Clamp final values
-    for (let i = 0; i < data.length; i++) {
-        data[i] = Math.max(0, Math.min(1, data[i]));
-    }
+    erosaoHidraulica(data, size, size, {
+        numDroplets, maxLife, inertia, sedimentCap, erosionRate, depositRate, evapRate, radius, seed: 42,
+    });
 }
