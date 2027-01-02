@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { alturaEm } from './mapa.js';
+import { ESTILOS } from './estilos.js';
 import { criarTerrenoBlocos } from './terrenoBlocos.js';
+import { criarGerenciadorPedras } from './pedras.js';
+import { criarFerramentasEscala } from './escala.js';
 
 const ANEL_SEGMENTOS = 64;
 
@@ -11,6 +14,7 @@ const CORES_PINCEL = {
     nivelar: 0xffd166,
     penhasco: 0xd09cff,
     ondular: 0x6ef3d6,
+    neve: 0xeef8ff,
 };
 
 /**
@@ -22,27 +26,47 @@ export function criarCena(container) {
         powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-    renderer.setClearColor(0x8ecae6);
+    renderer.setClearColor(0x9ab8cc);
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x8ecae6, 0.0012);
+    scene.fog = new THREE.FogExp2(0x9ab8cc, 0.00105);
 
-    const camera = new THREE.PerspectiveCamera(65, 1, 0.3, 2200);
+    const camera = new THREE.PerspectiveCamera(65, 1, 0.25, 2400);
 
-    // Iluminação natural de dia aberto
-    const sol = new THREE.DirectionalLight(0xfff7e8, 1.25);
+    // Iluminação natural de dia aberto frio
+    const sol = new THREE.DirectionalLight(0xfff6e6, 1.25);
     sol.position.set(280, 420, 180);
     scene.add(sol);
 
-    const ambiente = new THREE.AmbientLight(0x6d8299, 0.58);
+    const ambiente = new THREE.AmbientLight(0x6d8299, 0.62);
     scene.add(ambiente);
 
-    const hemisferio = new THREE.HemisphereLight(0x9bd3f0, 0x3b4d35, 0.38);
+    const hemisferio = new THREE.HemisphereLight(0xaad0e6, 0x3a4638, 0.42);
     scene.add(hemisferio);
 
-    // Terreno em blocos de 64 x 64 metros com LOD e frustum culling
+    // Terreno em blocos 64x64 m com LOD, frustum culling e grade no shader
     const terreno = criarTerrenoBlocos(scene);
+
+    // Plano simples e leve do mar
+    const geoMar = new THREE.PlaneGeometry(1, 1);
+    geoMar.rotateX(-Math.PI / 2);
+    const matMar = new THREE.MeshLambertMaterial({
+        color: 0x265e7e,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+    });
+    const planoMar = new THREE.Mesh(geoMar, matMar);
+    planoMar.visible = false;
+    planoMar.renderOrder = 2;
+    scene.add(planoMar);
+
+    // Pedras soltas instanciadas
+    const pedras = criarGerenciadorPedras(scene);
+
+    // Boneco humano de 1,80 m e fita métrica
+    const escala = criarFerramentasEscala(scene);
 
     // Faixa circular do pincel projetada no chão
     const anel = criarAnelPincel();
@@ -66,17 +90,45 @@ export function criarCena(container) {
     observer.observe(container);
     ajustarTamanho();
 
-    /** Atualiza todo o terreno ou apenas os blocos tocados por uma pincelada. */
+    function atualizarMar(mapa) {
+        const ativo = Boolean(mapa.mar && mapa.mar.ativo);
+        planoMar.visible = ativo;
+        if (!ativo) return;
+        const tam = mapa.tamanho;
+        planoMar.scale.set(tam + 20, 1, tam + 20);
+        planoMar.position.set((tam - 1) * 0.5, mapa.mar.nivel, (tam - 1) * 0.5);
+    }
+
+    function atualizarAmbiente(mapa) {
+        const est = ESTILOS[mapa.estilo] || ESTILOS.estepe_fria;
+        renderer.setClearColor(est.ceu);
+        scene.fog.color.setHex(est.neblina);
+    }
+
+    /** Atualiza todo o terreno ou apenas os blocos tocados por uma pincelada/região. */
     function atualizarTerreno(mapa, alteracao) {
+        atualizarAmbiente(mapa);
+        atualizarMar(mapa);
+
         if (alteracao && alteracao.tipo === 'parcial' && alteracao.area) {
             const a = alteracao.area;
             terreno.atualizarArea(mapa, a.x0, a.z0, a.x1, a.z1);
-        } else {
+        } else if (!alteracao || alteracao.tipo !== 'meta') {
             terreno.reconstruir(mapa, camera);
         }
+
+        escala.sincronizarBonecos(mapa);
+        escala.atualizarFitaAltura(mapa);
     }
 
-    /** Atualiza posição, raio e cor do círculo do pincel na superfície do terreno. */
+    function atualizarPedras(mapa) {
+        pedras.atualizar(mapa);
+    }
+
+    function definirGrade(ativa) {
+        terreno.definirGrade(ativa);
+    }
+
     function atualizarAnel(mapa, ponto, raio, modoCor) {
         if (!ponto) {
             anel.mesh.visible = false;
@@ -131,13 +183,16 @@ export function criarCena(container) {
         renderer,
         scene,
         camera,
+        escala,
         atualizarTerreno,
+        atualizarMar,
+        atualizarPedras,
+        definirGrade,
         atualizarAnel,
         renderizar,
     };
 }
 
-/** Cria a geometria reutilizável de faixa circular para o cursor do pincel. */
 function criarAnelPincel() {
     const posicoes = new Float32Array(ANEL_SEGMENTOS * 2 * 3);
     const indices = [];
