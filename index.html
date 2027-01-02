@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -6,9 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Forja — Editor de Terreno</title>
     <script>
-        // Escudo de erro e registro de ações (carrega antes dos módulos)
         (function () {
-            var VERSAO = 'v0.2.1';
+            var VERSAO = 'v0.3.0';
             var acoes = [];
             var ultimoErro = null;
 
@@ -41,13 +39,8 @@
                     'Aparelho: ' + limparSegredos(navigator.userAgent) + ' | Tela: ' + tela + ' | Toque: ' + toque,
                     'Últimas ações:'
                 ];
-                if (acoes.length === 0) {
-                    linhas.push('(nenhuma ação registrada)');
-                } else {
-                    for (var i = 0; i < acoes.length; i++) {
-                        linhas.push((i + 1) + '. ' + acoes[i]);
-                    }
-                }
+                if (acoes.length === 0) linhas.push('(nenhuma ação registrada)');
+                else for (var i = 0; i < acoes.length; i++) linhas.push((i + 1) + '. ' + acoes[i]);
                 return linhas.join('\n');
             }
 
@@ -60,11 +53,8 @@
                     texto.textContent = limparSegredos(msg || 'Algo quebrou no editor.');
                     caixa.classList.add('visivel');
                 }
-                if (document.readyState === 'loading') {
-                    document.addEventListener('DOMContentLoaded', exibir, { once: true });
-                } else {
-                    exibir();
-                }
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', exibir, { once: true });
+                else exibir();
             }
 
             window.__forjaMostrarErro = mostrarErro;
@@ -78,9 +68,7 @@
                 }
                 if (navigator.clipboard && navigator.clipboard.writeText) {
                     navigator.clipboard.writeText(relatorio).then(confirmar).catch(fallback);
-                } else {
-                    fallback();
-                }
+                } else fallback();
                 function fallback() {
                     var ta = document.createElement('textarea');
                     ta.value = relatorio;
@@ -126,562 +114,393 @@
     </script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        [hidden] { display: none !important; }
 
         html, body {
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            background: #0f1620;
-            color: #f0f4f8;
+            width: 100%; height: 100%; overflow: hidden;
+            background: #0f1620; color: #f0f4f8;
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            touch-action: none;
-            user-select: none;
-            overscroll-behavior: none;
+            touch-action: none; user-select: none; overscroll-behavior: none;
         }
 
-        #palco3d {
-            position: fixed;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-        }
-
+        #palco3d { position: fixed; inset: 0; width: 100%; height: 100%; }
         #palco3d canvas { display: block; width: 100%; height: 100%; }
-
-        #camadaToque {
-            position: fixed;
-            inset: 0;
-            z-index: 10;
-            display: none;
-            touch-action: none;
-        }
-
+        #camadaToque { position: fixed; inset: 0; z-index: 10; display: none; touch-action: none; }
         body.modo-toque #camadaToque { display: block; }
 
         /* Mira central */
         #mira {
-            position: fixed;
-            left: 50%;
-            top: 50%;
-            width: 18px;
-            height: 18px;
-            transform: translate(-50%, -50%);
-            pointer-events: none;
-            z-index: 20;
+            position: fixed; left: 50%; top: 50%; width: 18px; height: 18px;
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 20;
         }
-
         #mira::before {
-            content: '';
-            position: absolute;
-            inset: 0;
-            border: 2px solid rgba(255, 255, 255, 0.9);
-            border-radius: 50%;
+            content: ''; position: absolute; inset: 0;
+            border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 50%;
             box-shadow: 0 0 6px rgba(0, 0, 0, 0.7);
         }
-
         #mira::after {
-            content: '';
-            position: absolute;
-            left: 50%;
-            top: 50%;
-            width: 4px;
-            height: 4px;
-            background: #ffffff;
-            border-radius: 50%;
-            transform: translate(-50%, -50%);
-            box-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
+            content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px;
+            background: #fff; border-radius: 50%; transform: translate(-50%, -50%);
         }
 
-        /* Barra superior limpa */
+        /* Barra superior */
         .barra-topo {
             position: fixed;
             top: max(12px, env(safe-area-inset-top));
             left: max(12px, env(safe-area-inset-left));
             right: max(12px, env(safe-area-inset-right));
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            pointer-events: none;
-            z-index: 30;
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 8px; pointer-events: none; z-index: 30;
         }
-
-        .grupo-topo {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            min-width: 0;
-            pointer-events: none;
-        }
+        .grupo-topo { display: flex; align-items: center; gap: 6px; min-width: 0; pointer-events: none; }
 
         .pilula {
             pointer-events: auto;
-            background: rgba(16, 22, 30, 0.74);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
+            background: rgba(16, 22, 30, 0.76);
+            backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
             border: 1px solid rgba(255, 255, 255, 0.14);
-            border-radius: 999px;
-            padding: 6px 14px;
-            min-height: 48px;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            font-size: 0.84rem;
-            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
-            min-width: 0;
+            border-radius: 999px; padding: 5px 10px; min-height: 48px;
+            display: flex; align-items: center; gap: 8px; font-size: 0.82rem;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28); min-width: 0;
         }
-
-        .titulo-app { font-weight: 700; letter-spacing: 0.04em; color: #ffffff; flex-shrink: 0; }
 
         .btn-pincel-pill {
-            background: rgba(124, 196, 255, 0.16);
-            border: 1px solid rgba(124, 196, 255, 0.34);
-            color: #eaf4ff;
-            border-radius: 999px;
-            padding: 6px 12px;
-            min-height: 36px;
-            font-size: 0.82rem;
-            font-weight: 600;
-            cursor: pointer;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            background: rgba(124, 196, 255, 0.18);
+            border: 1px solid rgba(124, 196, 255, 0.36);
+            color: #eaf4ff; border-radius: 999px; padding: 6px 11px; min-height: 36px;
+            font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap;
         }
-
         .btn-pincel-pill:active { transform: scale(0.96); }
 
         .info-sutil {
-            color: #b7c6d8;
-            font-variant-numeric: tabular-nums;
-            white-space: nowrap;
+            color: #cde0f5; font-weight: 700; font-size: 0.8rem;
+            font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 4px;
         }
 
         .pilula-fps {
-            pointer-events: none;
-            background: rgba(16, 22, 30, 0.74);
-            border: 1px solid rgba(124, 196, 255, 0.3);
-            border-radius: 999px;
-            padding: 6px 12px;
-            font-size: 0.8rem;
-            font-weight: 700;
-            color: #7df2b2;
-            font-variant-numeric: tabular-nums;
-            display: none;
-            flex-shrink: 0;
+            pointer-events: none; background: rgba(16, 22, 30, 0.76);
+            border: 1px solid rgba(124, 196, 255, 0.3); border-radius: 999px;
+            padding: 6px 10px; font-size: 0.76rem; font-weight: 700; color: #7df2b2;
+            display: none; flex-shrink: 0;
         }
-
-        .pilula-fps.visivel { display: inline-flex; align-items: center; }
+        .pilula-fps.visivel { display: inline-flex; }
 
         .btn-redondo {
-            pointer-events: auto;
-            min-width: 48px;
-            min-height: 48px;
-            padding: 0 16px;
-            border-radius: 999px;
-            border: 1px solid rgba(255, 255, 255, 0.16);
-            background: rgba(16, 22, 30, 0.78);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
-            color: #ffffff;
-            font-size: 0.9rem;
-            font-weight: 600;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 6px;
-            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
-            transition: transform 0.1s, background 0.15s, opacity 0.15s;
-            flex-shrink: 0;
+            pointer-events: auto; min-width: 48px; min-height: 48px; padding: 0 14px;
+            border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16);
+            background: rgba(16, 22, 30, 0.8); backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px); color: #fff; font-size: 0.86rem; font-weight: 700;
+            cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+            gap: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3); flex-shrink: 0;
         }
-
         .btn-redondo.icone-so { padding: 0; width: 48px; font-size: 1.15rem; }
-        .btn-redondo:active { transform: scale(0.95); background: rgba(34, 48, 66, 0.92); }
-        .btn-redondo:disabled { opacity: 0.38; pointer-events: none; }
+        .btn-redondo:active { transform: scale(0.95); }
+        .btn-redondo:disabled { opacity: 0.36; pointer-events: none; }
 
-        /* Seletor rápido de pincel (abre ao tocar na pílula do pincel) */
+        /* Chip da região sob a mira */
+        #chipRegiaoMira {
+            position: fixed;
+            top: max(68px, calc(env(safe-area-inset-top) + 56px));
+            left: max(12px, env(safe-area-inset-left));
+            min-height: 42px; padding: 0 14px; border-radius: 999px;
+            background: rgba(18, 28, 38, 0.84); border: 1px solid rgba(124, 196, 255, 0.42);
+            color: #eaf4ff; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+            display: none; align-items: center; z-index: 28;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+        }
+        #chipRegiaoMira.visivel { display: inline-flex; }
+
+        /* Status de processamento do Web Worker */
+        #statusWorker {
+            position: fixed; left: 50%;
+            top: max(68px, calc(env(safe-area-inset-top) + 56px));
+            transform: translateX(-50%); background: rgba(24, 42, 60, 0.92);
+            border: 1px solid rgba(124, 196, 255, 0.45); border-radius: 999px;
+            padding: 8px 16px; font-size: 0.8rem; font-weight: 700; color: #bfe2ff;
+            display: none; z-index: 52; pointer-events: none;
+        }
+        #statusWorker.visivel { display: block; }
+
+        /* Barra da fita métrica */
+        #barraFita {
+            position: fixed; left: 50%;
+            top: max(68px, calc(env(safe-area-inset-top) + 56px));
+            transform: translateX(-50%);
+            background: rgba(18, 26, 36, 0.92); border: 1px solid rgba(255, 209, 102, 0.55);
+            border-radius: 20px; padding: 8px 12px; display: none; align-items: center;
+            gap: 8px; z-index: 34; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+            max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: center;
+        }
+        #barraFita.visivel { display: flex; }
+        #textoFita { font-size: 0.82rem; font-weight: 700; color: #ffe499; }
+
+        /* Seletor rápido de pincel */
         #barraPinceisRapida {
             position: fixed;
             top: max(68px, calc(env(safe-area-inset-top) + 58px));
             left: max(12px, env(safe-area-inset-left));
             right: max(12px, env(safe-area-inset-right));
-            display: none;
-            flex-wrap: wrap;
-            gap: 8px;
-            z-index: 32;
-            pointer-events: none;
+            display: none; flex-wrap: wrap; gap: 8px; z-index: 35; pointer-events: none;
         }
-
         #barraPinceisRapida.aberta { display: flex; }
-
         .btn-pincel-rapido {
-            pointer-events: auto;
-            min-height: 48px;
-            padding: 0 16px;
-            border-radius: 999px;
-            border: 1px solid rgba(255, 255, 255, 0.16);
-            background: rgba(16, 22, 30, 0.86);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
-            color: #dce7f2;
-            font-size: 0.86rem;
-            font-weight: 600;
-            cursor: pointer;
-            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+            pointer-events: auto; min-height: 48px; padding: 0 15px; border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(16, 22, 30, 0.88);
+            color: #dce7f2; font-size: 0.84rem; font-weight: 700; cursor: pointer;
         }
-
         .btn-pincel-rapido.ativo {
-            background: rgba(74, 168, 255, 0.88);
-            border-color: #cde8ff;
-            color: #0b141d;
+            background: rgba(74, 168, 255, 0.9); border-color: #cde8ff; color: #0b141d;
         }
 
-        @media (max-width: 720px) {
-            #infoMira { display: none; }
+        /* Dock inferior esquerdo */
+        #dockInferior {
+            position: fixed;
+            left: max(14px, env(safe-area-inset-left));
+            bottom: max(46px, env(safe-area-inset-bottom));
+            display: flex; gap: 10px; z-index: 30;
         }
+        .btn-dock {
+            min-height: 50px; padding: 0 18px; border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            background: rgba(18, 26, 36, 0.82); backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px); color: #ffffff;
+            font-size: 0.88rem; font-weight: 700; cursor: pointer;
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36);
+        }
+        .btn-dock:active { transform: scale(0.95); }
 
         /* Analógico flutuante esquerdo */
         #analogico {
-            position: fixed;
-            width: 124px;
-            height: 124px;
-            border-radius: 50%;
-            background: rgba(16, 22, 30, 0.42);
-            border: 2px solid rgba(255, 255, 255, 0.26);
-            transform: translate(-50%, -50%);
-            pointer-events: none;
-            z-index: 25;
-            opacity: 0;
-            transition: opacity 0.12s;
+            position: fixed; width: 124px; height: 124px; border-radius: 50%;
+            background: rgba(16, 22, 30, 0.42); border: 2px solid rgba(255, 255, 255, 0.26);
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 25;
+            opacity: 0; transition: opacity 0.12s;
         }
-
         #analogico.visivel { opacity: 1; }
-
         #analogicoPino {
-            position: absolute;
-            left: 50%;
-            top: 50%;
-            width: 50px;
-            height: 50px;
-            border-radius: 50%;
-            background: rgba(255, 255, 255, 0.85);
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+            position: absolute; left: 50%; top: 50%; width: 50px; height: 50px;
+            border-radius: 50%; background: rgba(255, 255, 255, 0.85);
             transform: translate(-50%, -50%);
         }
 
         /* Botões de toque à direita */
         #botoesToque {
-            position: fixed;
-            right: max(18px, env(safe-area-inset-right));
+            position: fixed; right: max(16px, env(safe-area-inset-right));
             bottom: max(46px, env(safe-area-inset-bottom));
-            display: none;
-            align-items: flex-end;
-            gap: 14px;
-            z-index: 30;
-            pointer-events: none;
+            display: none; align-items: flex-end; gap: 12px; z-index: 30; pointer-events: none;
         }
-
         body.modo-toque #botoesToque { display: flex; }
-
-        .coluna-toque {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 12px;
-        }
+        .coluna-toque { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 
         .btn-acao-grande {
-            pointer-events: auto;
-            width: 74px;
-            height: 74px;
-            border-radius: 50%;
-            border: 2px solid rgba(255, 255, 255, 0.26);
-            background: rgba(18, 26, 36, 0.74);
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-            color: #ffffff;
-            font-size: 0.76rem;
-            font-weight: 700;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 2px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-            touch-action: none;
+            pointer-events: auto; width: 70px; height: 70px; border-radius: 50%;
+            border: 2px solid rgba(255, 255, 255, 0.26); background: rgba(18, 26, 36, 0.76);
+            color: #fff; font-size: 0.74rem; font-weight: 700;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 2px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); touch-action: none;
         }
-
-        .btn-acao-grande .icone { font-size: 1.3rem; line-height: 1; }
-        .btn-acao-grande.subir.ativo { background: rgba(46, 178, 120, 0.86); border-color: #9bf5cb; }
-        .btn-acao-grande.descer.ativo { background: rgba(224, 112, 68, 0.86); border-color: #ffd0bc; }
+        .btn-acao-grande .icone { font-size: 1.25rem; line-height: 1; }
+        .btn-acao-grande.subir.ativo { background: rgba(46, 178, 120, 0.88); border-color: #9bf5cb; }
+        .btn-acao-grande.descer.ativo { background: rgba(224, 112, 68, 0.88); border-color: #ffd0bc; }
 
         .btn-cam-pequeno {
-            pointer-events: auto;
-            width: 52px;
-            height: 52px;
-            border-radius: 50%;
-            border: 1.5px solid rgba(255, 255, 255, 0.22);
-            background: rgba(18, 26, 36, 0.68);
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-            color: #eef4fb;
-            font-size: 1.05rem;
-            font-weight: 700;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
-            touch-action: none;
+            pointer-events: auto; width: 50px; height: 50px; border-radius: 50%;
+            border: 1.5px solid rgba(255, 255, 255, 0.22); background: rgba(18, 26, 36, 0.7);
+            color: #eef4fb; font-size: 1rem; font-weight: 700;
+            display: flex; align-items: center; justify-content: center; touch-action: none;
         }
+        .btn-cam-pequeno.ativo { background: rgba(86, 152, 232, 0.85); }
 
-        .btn-cam-pequeno.ativo { background: rgba(86, 152, 232, 0.85); border-color: #cde3ff; }
-
-        /* Dicas automáticas na parte de baixo */
         #barraDicas {
-            position: fixed;
-            left: 50%;
-            bottom: max(10px, env(safe-area-inset-bottom));
-            transform: translateX(-50%);
-            max-width: calc(100vw - 24px);
-            background: rgba(14, 20, 28, 0.72);
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            border-radius: 999px;
-            padding: 6px 16px;
-            font-size: 0.76rem;
-            color: #d6e2ef;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            pointer-events: none;
-            z-index: 25;
+            position: fixed; left: 50%; bottom: max(10px, env(safe-area-inset-bottom));
+            transform: translateX(-50%); max-width: calc(100vw - 24px);
+            background: rgba(14, 20, 28, 0.72); border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 999px; padding: 5px 14px; font-size: 0.74rem; color: #d6e2ef;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            pointer-events: none; z-index: 25;
         }
 
-        /* Aviso flutuante (toast) */
         #aviso {
-            position: fixed;
-            left: 50%;
-            top: max(72px, calc(env(safe-area-inset-top) + 60px));
-            transform: translateX(-50%) translateY(-10px);
-            background: rgba(16, 22, 30, 0.92);
-            border: 1px solid rgba(255, 255, 255, 0.18);
-            border-radius: 16px;
-            padding: 10px 18px;
-            font-size: 0.86rem;
-            color: #ffffff;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.2s, transform 0.2s;
-            z-index: 50;
-            text-align: center;
-            max-width: min(90vw, 420px);
+            position: fixed; left: 50%;
+            top: max(116px, calc(env(safe-area-inset-top) + 104px));
+            transform: translateX(-50%) translateY(-8px);
+            background: rgba(16, 22, 30, 0.94); border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 16px; padding: 10px 18px; font-size: 0.85rem; color: #fff;
+            opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s;
+            z-index: 60; text-align: center; max-width: min(90vw, 420px);
         }
-
         #aviso.visivel { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-        /* Aviso de erro crítico (aparece mesmo se o editor não abrir) */
-        #caixaErro {
-            position: fixed;
-            left: 50%;
-            bottom: max(20px, env(safe-area-inset-bottom));
-            transform: translateX(-50%);
-            width: min(94vw, 420px);
-            background: rgba(52, 18, 22, 0.96);
-            border: 1px solid rgba(255, 130, 130, 0.55);
-            border-radius: 20px;
-            padding: 16px;
-            display: none;
-            flex-direction: column;
-            gap: 12px;
-            z-index: 9999;
-            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+        /* Gavetas inferiores */
+        #fundoGaveta, #fundoMenu {
+            position: fixed; inset: 0; background: rgba(8, 12, 18, 0.55);
+            backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+            z-index: 40; opacity: 0; pointer-events: none; transition: opacity 0.2s;
+        }
+        #fundoGaveta.aberto, #fundoMenu.aberto { opacity: 1; pointer-events: auto; }
+
+        .gaveta-inferior {
+            position: fixed; left: max(8px, env(safe-area-inset-left));
+            right: max(8px, env(safe-area-inset-right)); bottom: 0;
+            max-width: 520px; margin: 0 auto;
+            max-height: min(76vh, 660px);
+            background: rgba(20, 27, 36, 0.97);
+            border: 1px solid rgba(255, 255, 255, 0.15); border-bottom: none;
+            border-radius: 26px 26px 0 0;
+            padding: 14px 16px max(18px, env(safe-area-inset-bottom));
+            display: flex; flex-direction: column; gap: 12px;
+            overflow-y: auto; z-index: 46; touch-action: pan-y;
+            transform: translateY(105%); transition: transform 0.22s ease;
+            box-shadow: 0 -16px 46px rgba(0, 0, 0, 0.55);
+        }
+        .gaveta-inferior.aberto { transform: translateY(0); }
+
+        .gaveta-puxador {
+            width: 44px; height: 5px; border-radius: 999px;
+            background: rgba(255, 255, 255, 0.24); margin: 0 auto 2px; flex-shrink: 0;
         }
 
-        #caixaErro.visivel { display: flex; }
+        .gaveta-topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .gaveta-topo h2 { font-size: 1.05rem; font-weight: 700; }
 
-        .erro-titulo { font-size: 0.95rem; font-weight: 700; color: #ffb4b4; }
-        #textoErro { font-size: 0.84rem; color: #ffecec; line-height: 1.35; word-break: break-word; }
-
-        .erro-botoes { display: flex; gap: 10px; }
-
-        .btn-erro {
-            flex: 1;
-            min-height: 48px;
-            border-radius: 14px;
-            border: 1px solid rgba(255, 255, 255, 0.2);
-            background: #ff6b6b;
-            color: #1c080a;
-            font-size: 0.9rem;
-            font-weight: 700;
-            cursor: pointer;
+        #canvasMapaCima {
+            width: 100%; max-width: 240px; height: auto; aspect-ratio: 1 / 1;
+            border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.18);
+            margin: 0 auto; display: block; cursor: pointer;
         }
 
-        .btn-erro.sec {
-            flex: 0 0 auto;
-            padding: 0 16px;
-            background: rgba(255, 255, 255, 0.12);
-            color: #ffffff;
+        .lista-regioes { display: flex; flex-direction: column; gap: 8px; }
+        .item-regiao {
+            min-height: 48px; padding: 0 14px; border-radius: 14px;
+            border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05);
+            color: #fff; display: flex; align-items: center; gap: 10px;
+            font-size: 0.88rem; cursor: pointer; text-align: left;
         }
+        .cor-regiao { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; }
+        .cod-regiao { font-weight: 800; color: #9dd4ff; min-width: 28px; }
+        .nome-regiao { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tag-regiao { font-size: 0.78rem; color: #a7bacf; }
+        .texto-vazio { font-size: 0.84rem; color: #96abc2; text-align: center; padding: 10px 6px; }
 
-        /* Menu lateral arredondado */
-        #fundoMenu {
-            position: fixed;
-            inset: 0;
-            background: rgba(8, 12, 18, 0.55);
-            backdrop-filter: blur(4px);
-            -webkit-backdrop-filter: blur(4px);
-            z-index: 40;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.2s;
+        .chips-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+        .chip-mini {
+            min-height: 44px; padding: 0 12px; border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.07);
+            color: #eaf2fa; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+            display: inline-flex; align-items: center; gap: 6px;
         }
+        .chip-mini:disabled { opacity: 0.4; pointer-events: none; }
+        .bolinha-cor { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.4); }
 
-        #fundoMenu.aberto { opacity: 1; pointer-events: auto; }
+        .grade-miniaturas { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+        .card-miniatura {
+            background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(124, 196, 255, 0.3);
+            border-radius: 16px; padding: 8px; display: flex; flex-direction: column;
+            align-items: center; gap: 6px; color: #fff; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+        }
+        .card-miniatura canvas { width: 100%; max-width: 110px; border-radius: 10px; }
 
+        .linha-div-modelo {
+            display: flex; align-items: center; gap: 10px; font-weight: 700; color: #9dd4ff;
+        }
+        .linha-div-modelo span { min-width: 30px; }
+        .linha-div-modelo select {
+            flex: 1; min-height: 48px; background: rgba(255, 255, 255, 0.08);
+            color: #fff; border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 12px; padding: 0 12px; font-size: 0.88rem;
+        }
+        .linha-div-modelo select option { background: #1a232e; color: #fff; }
+
+        /* Menu lateral */
         #painelMenu {
-            position: fixed;
-            top: max(12px, env(safe-area-inset-top));
+            position: fixed; top: max(12px, env(safe-area-inset-top));
             right: max(12px, env(safe-area-inset-right));
             bottom: max(12px, env(safe-area-inset-bottom));
             width: min(340px, calc(100vw - 24px));
-            background: rgba(20, 27, 36, 0.96);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            border-radius: 22px;
-            padding: 18px;
-            display: flex;
-            flex-direction: column;
-            gap: 14px;
-            overflow-y: auto;
-            z-index: 45;
-            transform: translateX(calc(100% + 24px));
-            transition: transform 0.22s ease;
-            box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
-            touch-action: pan-y;
+            background: rgba(20, 27, 36, 0.96); border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 22px; padding: 18px; display: flex; flex-direction: column;
+            gap: 14px; overflow-y: auto; z-index: 45; touch-action: pan-y;
+            transform: translateX(calc(100% + 24px)); transition: transform 0.22s ease;
         }
-
         #painelMenu.aberto { transform: translateX(0); }
 
-        .menu-cabecalho {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-        }
-
+        .menu-cabecalho { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .menu-titulo-grupo { display: flex; align-items: center; gap: 8px; }
-        .menu-cabecalho h2 { font-size: 1.08rem; font-weight: 700; }
-
         .badge-versao {
-            background: rgba(124, 196, 255, 0.2);
-            border: 1px solid rgba(124, 196, 255, 0.45);
-            color: #9dd4ff;
-            border-radius: 999px;
-            padding: 3px 10px;
-            font-size: 0.76rem;
-            font-weight: 700;
+            background: rgba(124, 196, 255, 0.2); border: 1px solid rgba(124, 196, 255, 0.45);
+            color: #9dd4ff; border-radius: 999px; padding: 3px 10px; font-size: 0.76rem; font-weight: 700;
         }
 
         .secao-menu {
-            background: rgba(255, 255, 255, 0.04);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 16px;
-            padding: 14px;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
+            background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
         }
-
         .secao-titulo {
-            font-size: 0.76rem;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            color: #93a7be;
-            font-weight: 700;
+            font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em;
+            color: #93a7be; font-weight: 700;
         }
 
-        .campo { display: flex; flex-direction: column; gap: 6px; }
-        .campo label {
-            display: flex;
-            justify-content: space-between;
-            font-size: 0.86rem;
-            color: #dde6f0;
-        }
-
+        .campo { display: flex; flex-direction: column; gap: 5px; }
+        .campo label { display: flex; justify-content: space-between; font-size: 0.84rem; color: #dde6f0; }
         .campo .val { color: #7cc4ff; font-weight: 700; font-variant-numeric: tabular-nums; }
-
         .campo input[type="range"] {
-            -webkit-appearance: none;
-            width: 100%;
-            height: 8px;
-            border-radius: 999px;
-            background: rgba(255, 255, 255, 0.14);
-            outline: none;
+            -webkit-appearance: none; width: 100%; height: 8px; border-radius: 999px;
+            background: rgba(255, 255, 255, 0.14); outline: none;
         }
-
         .campo input[type="range"]::-webkit-slider-thumb {
-            -webkit-appearance: none;
-            width: 24px;
-            height: 24px;
-            border-radius: 50%;
-            background: #7cc4ff;
-            border: 3px solid #141b24;
-            cursor: pointer;
+            -webkit-appearance: none; width: 24px; height: 24px; border-radius: 50%;
+            background: #7cc4ff; border: 3px solid #141b24; cursor: pointer;
         }
-
-        .campo select {
-            width: 100%;
-            min-height: 48px;
-            background: rgba(255, 255, 255, 0.08);
-            color: #ffffff;
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            border-radius: 12px;
-            padding: 0 12px;
-            font-size: 0.9rem;
+        .campo select, .campo input[type="text"], .campo input[type="number"] {
+            width: 100%; min-height: 48px; background: rgba(255, 255, 255, 0.08);
+            color: #fff; border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 12px; padding: 0 12px; font-size: 0.88rem;
         }
-
-        .campo select option { background: #1a232e; color: #ffffff; }
+        .campo select option { background: #1a232e; color: #fff; }
+        .campo input[type="color"] {
+            width: 56px; height: 48px; border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 12px; background: transparent; cursor: pointer;
+        }
 
         .linha-switch {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            min-height: 48px;
-            font-size: 0.88rem;
-            cursor: pointer;
+            display: flex; align-items: center; justify-content: space-between;
+            min-height: 48px; font-size: 0.86rem; cursor: pointer;
         }
-
         .linha-switch input { width: 22px; height: 22px; accent-color: #7cc4ff; }
-
-        .linha-dupla { display: flex; gap: 10px; }
+        .linha-dupla { display: flex; gap: 8px; align-items: center; }
 
         .btn-menu {
-            flex: 1;
-            min-height: 48px;
-            border-radius: 14px;
+            flex: 1; min-height: 48px; border-radius: 14px;
             border: 1px solid rgba(255, 255, 255, 0.14);
-            background: rgba(124, 196, 255, 0.18);
-            color: #ffffff;
-            font-size: 0.9rem;
-            font-weight: 600;
-            cursor: pointer;
-            padding: 0 14px;
-            text-decoration: none;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
+            background: rgba(124, 196, 255, 0.22); color: #fff;
+            font-size: 0.86rem; font-weight: 700; cursor: pointer; padding: 0 12px;
+            text-decoration: none; display: inline-flex; align-items: center; justify-content: center;
         }
-
         .btn-menu:active { transform: scale(0.98); }
-        .btn-menu:disabled { opacity: 0.4; pointer-events: none; }
-        .btn-menu.secundario { background: rgba(255, 255, 255, 0.07); }
+        .btn-menu:disabled { opacity: 0.38; pointer-events: none; }
+        .btn-menu.secundario { background: rgba(255, 255, 255, 0.08); }
+        .btn-menu.perigo { background: rgba(235, 92, 92, 0.24); border-color: rgba(255, 120, 120, 0.35); }
+        .btn-menu.ativo { background: rgba(255, 209, 102, 0.28); border-color: rgba(255, 209, 102, 0.6); }
 
-        .rodape-menu {
-            font-size: 0.72rem;
-            color: #7e92a8;
-            line-height: 1.4;
-            margin-top: auto;
+        .rodape-menu { font-size: 0.72rem; color: #7e92a8; line-height: 1.4; margin-top: auto; }
+
+        /* Caixa de erro crítico */
+        #caixaErro {
+            position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom));
+            transform: translateX(-50%); width: min(94vw, 420px);
+            background: rgba(52, 18, 22, 0.96); border: 1px solid rgba(255, 130, 130, 0.55);
+            border-radius: 20px; padding: 16px; display: none; flex-direction: column;
+            gap: 12px; z-index: 9999;
         }
+        #caixaErro.visivel { display: flex; }
+        .erro-titulo { font-size: 0.95rem; font-weight: 700; color: #ffb4b4; }
+        #textoErro { font-size: 0.84rem; color: #ffecec; word-break: break-word; }
+        .erro-botoes { display: flex; gap: 10px; }
+        .btn-erro {
+            flex: 1; min-height: 48px; border-radius: 14px; border: none;
+            background: #ff6b6b; color: #1c080a; font-size: 0.9rem; font-weight: 700; cursor: pointer;
+        }
+        .btn-erro.sec { flex: 0 0 auto; padding: 0 16px; background: rgba(255, 255, 255, 0.14); color: #fff; }
     </style>
     <script type="importmap">
     {
@@ -689,18 +508,25 @@
             "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
             "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
             "simplex-noise": "https://cdn.jsdelivr.net/npm/simplex-noise@4.0.3/+esm",
-            "./js/forja.js": "./js/forja.js?v=0.2.1",
-            "./js/mapa.js": "./js/mapa.js?v=0.2.1",
-            "./js/comandos.js": "./js/comandos.js?v=0.2.1",
-            "./js/cena.js": "./js/cena.js?v=0.2.1",
-            "./js/terrenoBlocos.js": "./js/terrenoBlocos.js?v=0.2.1",
-            "./js/camera.js": "./js/camera.js?v=0.2.1",
-            "./js/controles.js": "./js/controles.js?v=0.2.1",
-            "./js/pinceis.js": "./js/pinceis.js?v=0.2.1",
-            "./js/historico.js": "./js/historico.js?v=0.2.1",
-            "./js/brush.js": "./js/brush.js?v=0.2.1",
-            "./js/noise.js": "./js/noise.js?v=0.2.1",
-            "./js/terrain3d.js": "./js/terrain3d.js?v=0.2.1"
+            "./js/forja.js": "./js/forja.js?v=0.3.0",
+            "./js/mapa.js": "./js/mapa.js?v=0.3.0",
+            "./js/estilos.js": "./js/estilos.js?v=0.3.0",
+            "./js/regioes.js": "./js/regioes.js?v=0.3.0",
+            "./js/comandos.js": "./js/comandos.js?v=0.3.0",
+            "./js/cena.js": "./js/cena.js?v=0.3.0",
+            "./js/terrenoBlocos.js": "./js/terrenoBlocos.js?v=0.3.0",
+            "./js/pedras.js": "./js/pedras.js?v=0.3.0",
+            "./js/escala.js": "./js/escala.js?v=0.3.0",
+            "./js/salvar.js": "./js/salvar.js?v=0.3.0",
+            "./js/painelTerreno.js": "./js/painelTerreno.js?v=0.3.0",
+            "./js/camera.js": "./js/camera.js?v=0.3.0",
+            "./js/controles.js": "./js/controles.js?v=0.3.0",
+            "./js/pinceis.js": "./js/pinceis.js?v=0.3.0",
+            "./js/historico.js": "./js/historico.js?v=0.3.0",
+            "./js/brush.js": "./js/brush.js?v=0.3.0",
+            "./js/noise.js": "./js/noise.js?v=0.3.0",
+            "./js/filters.js": "./js/filters.js?v=0.3.0",
+            "./js/terrain3d.js": "./js/terrain3d.js?v=0.3.0"
         }
     }
     </script>
@@ -713,17 +539,26 @@
     <div class="barra-topo">
         <div class="grupo-topo">
             <div class="pilula">
-                <span class="titulo-app">Forja</span>
-                <button class="btn-pincel-pill" id="infoPincel" type="button">Subir · 20 m · 5 m</button>
-                <span class="info-sutil" id="infoMira">Mira: —</span>
+                <button class="btn-pincel-pill" id="infoPincel" type="button">Subir · 20 m</button>
+                <span class="info-sutil" id="infoMira">0 m</span>
             </div>
             <span class="pilula-fps" id="infoFps">60 FPS</span>
         </div>
         <div class="grupo-topo">
-            <button class="btn-redondo icone-so" id="btnDesfazer" type="button" aria-label="Desfazer" title="Desfazer" disabled>↩</button>
-            <button class="btn-redondo icone-so" id="btnRefazer" type="button" aria-label="Refazer" title="Refazer" disabled>↪</button>
+            <button class="btn-redondo icone-so" id="btnDesfazer" type="button" aria-label="Desfazer" disabled>↩</button>
+            <button class="btn-redondo icone-so" id="btnRefazer" type="button" aria-label="Refazer" disabled>↪</button>
             <button class="btn-redondo" id="btnMenu" type="button">Menu</button>
         </div>
+    </div>
+
+    <button id="chipRegiaoMira" type="button"></button>
+    <div id="statusWorker">Gerando terreno...</div>
+
+    <div id="barraFita">
+        <span id="textoFita">Ponto A</span>
+        <button class="chip-mini" id="btnFitaMarcar" type="button">Marcar</button>
+        <button class="chip-mini" id="btnFitaLimpar" type="button">Limpar</button>
+        <button class="chip-mini" id="btnFitaFechar" type="button">✕</button>
     </div>
 
     <div id="barraPinceisRapida" aria-label="Trocar pincel">
@@ -733,6 +568,12 @@
         <button class="btn-pincel-rapido" data-pincel="nivelar" type="button">Nivelar</button>
         <button class="btn-pincel-rapido" data-pincel="penhasco" type="button">Penhasco</button>
         <button class="btn-pincel-rapido" data-pincel="ondular" type="button">Ondular</button>
+        <button class="btn-pincel-rapido" data-pincel="neve" type="button">❄ Neve</button>
+    </div>
+
+    <div id="dockInferior">
+        <button class="btn-dock" id="btnAbrirRegioes" type="button">Regiões</button>
+        <button class="btn-dock" id="btnAbrirMundo" type="button">Mundo</button>
     </div>
 
     <div id="analogico" aria-hidden="true"><div id="analogicoPino"></div></div>
@@ -766,12 +607,246 @@
         </div>
     </div>
 
+    <div id="fundoGaveta"></div>
+
+    <section class="gaveta-inferior" id="gavetaRegioes" aria-label="Regiões do mapa">
+        <div class="gaveta-puxador"></div>
+        <div class="gaveta-topo">
+            <h2>Regiões</h2>
+            <button class="btn-redondo" id="btnFecharRegioes" type="button">Fechar</button>
+        </div>
+
+        <canvas id="canvasMapaCima" width="240" height="240"></canvas>
+
+        <div id="abaRegVisao" class="secao-menu">
+            <div class="linha-dupla">
+                <button class="btn-menu" id="btnIrDividir" type="button">Dividir mapa</button>
+                <button class="btn-menu secundario" id="btnIrCriar" type="button">+ Criar região</button>
+            </div>
+            <div id="listaRegioes" class="lista-regioes"></div>
+        </div>
+
+        <div id="abaRegDividir" class="secao-menu" hidden>
+            <div class="linha-dupla">
+                <span class="secao-titulo" style="flex:1">Dividir o mapa</span>
+                <button class="chip-mini" id="btnVoltarDiv" type="button">Voltar</button>
+            </div>
+            <div class="linha-dupla">
+                <div class="campo" style="flex:1">
+                    <label>Quantas regiões</label>
+                    <select id="cfgDivQtd">
+                        <option value="2">2 regiões</option>
+                        <option value="3">3 regiões</option>
+                        <option value="4" selected>4 regiões</option>
+                        <option value="5">5 regiões</option>
+                        <option value="6">6 regiões</option>
+                    </select>
+                </div>
+                <div class="campo" style="flex:1">
+                    <label>Começa no lado</label>
+                    <select id="cfgDivLado">
+                        <option value="norte">Norte</option>
+                        <option value="sul">Sul</option>
+                        <option value="oeste">Oeste</option>
+                        <option value="leste">Leste</option>
+                    </select>
+                </div>
+            </div>
+            <div id="listaDivModelos" class="lista-regioes"></div>
+            <button class="btn-menu" id="btnAplicarDivisao" type="button">Dividir agora</button>
+        </div>
+
+        <div id="abaRegCriar" class="secao-menu" hidden>
+            <div class="linha-dupla">
+                <span class="secao-titulo" style="flex:1">Nova região</span>
+                <button class="chip-mini" id="btnVoltarCriar" type="button">Voltar</button>
+            </div>
+            <div class="campo">
+                <label>Modelo inicial</label>
+                <select id="cfgCriarModelo"></select>
+            </div>
+            <span class="secao-titulo">Por medidas (em volta da mira)</span>
+            <div class="linha-dupla">
+                <div class="campo" style="flex:1">
+                    <label>Largura (m)</label>
+                    <input type="number" id="cfgCriarLarg" value="180" min="20" max="1024">
+                </div>
+                <div class="campo" style="flex:1">
+                    <label>Comprimento (m)</label>
+                    <input type="number" id="cfgCriarComp" value="180" min="20" max="1024">
+                </div>
+            </div>
+            <button class="btn-menu" id="btnCriarMedidas" type="button">Criar por medidas</button>
+            <span class="secao-titulo">Ou por contorno</span>
+            <div class="linha-dupla">
+                <button class="btn-menu secundario" id="btnIniciarContorno" type="button">Tocar mapa acima</button>
+                <button class="btn-menu secundario" id="btnPontoMira" type="button">+ Ponto da mira</button>
+            </div>
+            <div class="linha-dupla">
+                <span id="infoPontosDesenho" class="tag-regiao" style="flex:1">0 pontos</span>
+                <button class="btn-menu" id="btnConcluirContorno" type="button">Fechar contorno</button>
+            </div>
+        </div>
+
+        <div id="abaRegEditar" class="secao-menu" hidden>
+            <div class="linha-dupla">
+                <span class="badge-versao" id="edRegCodigo">R1</span>
+                <input type="text" id="edRegNome" maxlength="32" style="flex:1;min-height:44px;background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:0 10px;">
+                <button class="chip-mini" id="btnVoltarEd" type="button">Lista</button>
+            </div>
+
+            <div class="linha-dupla">
+                <button class="btn-menu secundario" id="btnTrancarReg" type="button">🔓 Trancar</button>
+                <button class="btn-menu" id="btnOutrasOpcoes" type="button">Outras opções</button>
+            </div>
+
+            <div id="gradeOutrasOpcoes" class="grade-miniaturas" hidden></div>
+
+            <span class="secao-titulo">Modelos prontos</span>
+            <div id="botoesModelosReg" class="chips-wrap"></div>
+            <button class="chip-mini" id="btnSalvarModelo" type="button">+ Salvar como meu modelo</button>
+
+            <div class="campo">
+                <label>Relevo <span class="val" id="valEdRelevo">10</span></label>
+                <input type="range" id="edRelevo" min="0" max="20" step="1" value="10">
+            </div>
+            <div class="campo">
+                <label>Rochas <span class="val" id="valEdRochas">10</span></label>
+                <input type="range" id="edRochas" min="0" max="20" step="1" value="10">
+            </div>
+            <div class="campo">
+                <label>Largura <span class="val" id="valEdLargura">10</span></label>
+                <input type="range" id="edLargura" min="0" max="20" step="1" value="10">
+            </div>
+            <div class="campo">
+                <label>Aspereza <span class="val" id="valEdAspereza">10</span></label>
+                <input type="range" id="edAspereza" min="0" max="20" step="1" value="10">
+            </div>
+            <div class="campo">
+                <label>Transição <span class="val" id="valEdTransicao">80 m</span></label>
+                <input type="range" id="edTransicao" min="5" max="300" step="5" value="80">
+            </div>
+
+            <label class="linha-switch">
+                <span>Região costeira (desce pro mar)</span>
+                <input type="checkbox" id="edCosteira">
+            </label>
+            <div class="campo" id="linhaBordaMar" hidden>
+                <label>Chegada no mar</label>
+                <select id="edBordaMar">
+                    <option value="praia">Praia suave</option>
+                    <option value="barranco">Barranco íngreme</option>
+                </select>
+            </div>
+
+            <span class="secao-titulo">Tom da região</span>
+            <div id="botoesTonsReg" class="chips-wrap"></div>
+            <div class="linha-dupla">
+                <input type="color" id="edTomCor" value="#a89b6a" aria-label="Cor do tom">
+                <div class="campo" style="flex:1">
+                    <label>Força do tom <span class="val" id="valEdTomForca">0%</span></label>
+                    <input type="range" id="edTomForca" min="0" max="100" step="5" value="0">
+                </div>
+            </div>
+
+            <button class="btn-menu perigo" id="btnApagarReg" type="button">Apagar região</button>
+        </div>
+    </section>
+
+    <section class="gaveta-inferior" id="gavetaMundo" aria-label="Mundo, água, neve e escala">
+        <div class="gaveta-puxador"></div>
+        <div class="gaveta-topo">
+            <h2>Mundo e Escala</h2>
+            <button class="btn-redondo" id="btnFecharMundo" type="button">Fechar</button>
+        </div>
+
+        <div class="secao-menu">
+            <span class="secao-titulo">Noção de tamanho</span>
+            <label class="linha-switch">
+                <span>Grade no chão (1 / 10 / 100 m)</span>
+                <input type="checkbox" id="cfgGrade">
+            </label>
+            <div class="linha-dupla">
+                <button class="btn-menu" id="btnTrazerBoneco" type="button">Boneco na mira</button>
+                <button class="btn-menu secundario" id="btnMaisBoneco" type="button">+ Boneco</button>
+                <button class="btn-menu secundario" id="btnApagarBoneco" type="button">− Extra</button>
+            </div>
+            <button class="btn-menu secundario" id="btnFitaMetrica" type="button">Fita métrica (2 pontos)</button>
+        </div>
+
+        <div class="secao-menu">
+            <span class="secao-titulo">Mar</span>
+            <label class="linha-switch">
+                <span>Ligar mar</span>
+                <input type="checkbox" id="cfgMarAtivo">
+            </label>
+            <div class="campo">
+                <label>Nível do mar <span class="val" id="valMarNivel">0 m</span></label>
+                <input type="range" id="cfgMarNivel" min="-30" max="80" step="1" value="0">
+            </div>
+        </div>
+
+        <div class="secao-menu">
+            <span class="secao-titulo">Neve</span>
+            <div class="campo">
+                <label>Começa na altura <span class="val" id="valNeveAlt">16 m</span></label>
+                <input type="range" id="cfgNeveAlt" min="-10" max="180" step="2" value="16">
+            </div>
+            <div class="linha-dupla">
+                <button class="btn-menu" id="btnNeveAuto" type="button">Neve automática</button>
+                <button class="btn-menu secundario" id="btnIrPincelNeve" type="button">Pincel neve</button>
+                <button class="btn-menu secundario" id="btnLimparNeve" type="button">Limpar</button>
+            </div>
+        </div>
+
+        <div class="secao-menu">
+            <span class="secao-titulo">Estilo do mapa</span>
+            <div class="linha-dupla">
+                <div class="campo" style="flex:1">
+                    <select id="cfgEstiloNome"></select>
+                </div>
+                <div class="campo" style="width:108px">
+                    <input type="number" id="cfgEstiloSemente" value="70046" min="0" max="999999">
+                </div>
+            </div>
+            <div class="linha-dupla">
+                <button class="btn-menu" id="btnAplicarEstilo" type="button">Aplicar estilo</button>
+                <button class="btn-menu secundario" id="btnEstiloAleatorio" type="button">Nova semente</button>
+            </div>
+        </div>
+
+        <div class="secao-menu">
+            <span class="secao-titulo">Erosão (na escultura)</span>
+            <div class="campo">
+                <label>Força <span class="val" id="valErosaoForca">50%</span></label>
+                <input type="range" id="cfgErosaoForca" min="10" max="100" step="5" value="50">
+            </div>
+            <div class="linha-dupla">
+                <button class="btn-menu secundario" id="btnErosaoAgua" type="button">Erosão água</button>
+                <button class="btn-menu secundario" id="btnErosaoEncosta" type="button">Erosão encosta</button>
+            </div>
+        </div>
+
+        <div class="secao-menu">
+            <span class="secao-titulo">Novo mapa plano</span>
+            <div class="linha-dupla">
+                <div class="campo" style="flex:1">
+                    <select id="cfgNovoTam">
+                        <option value="512">512 × 512 m (padrão)</option>
+                        <option value="1024">1024 × 1024 m</option>
+                    </select>
+                </div>
+                <button class="btn-menu perigo" id="btnCriarMapaPlano" type="button">Novo plano</button>
+            </div>
+        </div>
+    </section>
+
     <div id="fundoMenu"></div>
     <aside id="painelMenu" aria-label="Menu do Forja">
         <div class="menu-cabecalho">
             <div class="menu-titulo-grupo">
                 <h2>Menu do Forja</h2>
-                <span class="badge-versao" id="versaoMenu">v0.2.1</span>
+                <span class="badge-versao" id="versaoMenu">v0.3.0</span>
             </div>
             <button class="btn-redondo" id="btnFecharMenu" type="button">Fechar</button>
         </div>
@@ -787,6 +862,7 @@
                     <option value="nivelar">4 · Nivelar</option>
                     <option value="penhasco">5 · Penhasco</option>
                     <option value="ondular">6 · Ondular</option>
+                    <option value="neve">7 · Neve</option>
                 </select>
             </div>
             <div class="campo">
@@ -827,36 +903,13 @@
             </label>
         </div>
 
-        <div class="secao-menu">
-            <span class="secao-titulo">Mapa Base</span>
-            <div class="campo">
-                <label>Tamanho do mapa</label>
-                <select id="cfgTamanho">
-                    <option value="512">512 × 512 m (padrão)</option>
-                    <option value="1024">1024 × 1024 m</option>
-                </select>
-            </div>
-            <div class="campo">
-                <label>Relevo inicial</label>
-                <select id="cfgTipoBase">
-                    <option value="colinas">Colinas</option>
-                    <option value="planicie_acidentada">Planície acidentada</option>
-                    <option value="planicie">Planície</option>
-                    <option value="rochedo">Rochedo</option>
-                    <option value="serra">Serra</option>
-                    <option value="vale">Vale</option>
-                </select>
-            </div>
-            <button class="btn-menu" id="btnNovaBase" type="button">Gerar nova base aleatória</button>
-        </div>
-
         <a class="btn-menu secundario" href="antigo.html">Abrir tela antiga</a>
 
         <p class="rodape-menu">
-            Forja v0.2.1 · Baseado no Height Map Generator (ergin3d, licença MIT).
+            Forja v0.3.0 · Baseado no Height Map Generator (ergin3d, licença MIT).
         </p>
     </aside>
 
-    <script type="module" src="js/forja.js?v=0.2.1"></script>
+    <script type="module" src="js/forja.js?v=0.3.0"></script>
 </body>
 </html>
