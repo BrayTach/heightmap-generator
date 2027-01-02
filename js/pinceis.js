@@ -1,6 +1,7 @@
 import { computeFalloff, calcularMediaVizinhos, aplicarNivelarPonto } from './brush.js';
 import { criarRuido2D, amostrarRuidoFbm } from './noise.js';
-import { alturaEm } from './mapa.js';
+import { alturaEm, inclinacaoEm } from './mapa.js';
+import { distanciaAssinadaPoligono, calcularBboxPoligono } from './regioes.js';
 
 let ruidoCacheSemente = null;
 let ruidoCacheFn = null;
@@ -19,14 +20,18 @@ function limitarAltura(mapa, valor) {
     return valor;
 }
 
+function smoothstep(a, b, x) {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+}
+
 /** Grava a altura final desejada convertendo a diferença para a camada ESCULTURA. */
 function gravarAlturaFinal(mapa, idx, novoFinal) {
     const clamped = limitarAltura(mapa, novoFinal);
-    mapa.escultura[idx] = clamped - mapa.base[idx];
+    mapa.escultura[idx] = clamped - mapa.base[idx] - mapa.assentamento[idx];
     mapa.final[idx] = clamped;
 }
 
-/** Distância ao quadrado de um ponto (px, pz) até um segmento AB. */
 function distSegmentoSq(px, pz, ax, az, bx, bz) {
     const abx = bx - ax;
     const abz = bz - az;
@@ -46,13 +51,8 @@ function distSegmentoSq(px, pz, ax, az, bx, bz) {
     return dx * dx + dz * dz;
 }
 
-/** Calcula o retângulo afetado na grade para a lista de pontos e raio. */
 function calcularBbox(pontos, raio, tamanho) {
-    let minX = Infinity;
-    let minZ = Infinity;
-    let maxX = -Infinity;
-    let maxZ = -Infinity;
-
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
     for (let i = 0; i < pontos.length; i++) {
         const px = pontos[i][0];
         const pz = pontos[i][1];
@@ -61,7 +61,6 @@ function calcularBbox(pontos, raio, tamanho) {
         if (pz < minZ) minZ = pz;
         if (pz > maxZ) maxZ = pz;
     }
-
     const lim = tamanho - 1;
     return {
         x0: Math.max(0, Math.floor(minX - raio)),
@@ -71,10 +70,6 @@ function calcularBbox(pontos, raio, tamanho) {
     };
 }
 
-/**
- * Calcula o peso [0..1] em cada ponto da área afetada usando o falloff de brush.js.
- * Usar o máximo ao longo dos segmentos evita caroços em pontos sobrepostos.
- */
 function calcularPesos(pontos, raio, borda, area) {
     const w = area.x1 - area.x0 + 1;
     const h = area.z1 - area.z0 + 1;
@@ -111,7 +106,6 @@ function calcularPesos(pontos, raio, borda, area) {
 function aplicarSubirDescer(mapa, area, pesos, sinal, forca) {
     const tam = mapa.tamanho;
     const w = area.x1 - area.x0 + 1;
-
     for (let z = area.z0; z <= area.z1; z++) {
         const linMapa = z * tam;
         const linLocal = (z - area.z0) * w;
@@ -124,7 +118,6 @@ function aplicarSubirDescer(mapa, area, pesos, sinal, forca) {
     }
 }
 
-/** Alisar: usa o núcleo 3x3 ponderado de brush.js sobre a altura final. */
 function aplicarAlisar(mapa, area, pesos, forca) {
     const tam = mapa.tamanho;
     const w = area.x1 - area.x0 + 1;
@@ -159,7 +152,6 @@ function aplicarAlisar(mapa, area, pesos, forca) {
     }
 }
 
-/** Nivelar: usa a fórmula de brush.js sobre a altura final. */
 function aplicarNivelar(mapa, area, pesos, pontos, forca, alturaAlvoOpt) {
     const tam = mapa.tamanho;
     const w = area.x1 - area.x0 + 1;
@@ -180,17 +172,11 @@ function aplicarNivelar(mapa, area, pesos, pontos, forca, alturaAlvoOpt) {
     }
 }
 
-/**
- * Penhasco: aplica curva em S monotônica em torno da altura média da encosta.
- * Deixa a parede quase vertical sem ultrapassar os limites locais e sem furar o terreno.
- */
 function aplicarPenhasco(mapa, area, pesos, pontos, forca) {
     const tam = mapa.tamanho;
     const w = area.x1 - area.x0 + 1;
 
-    let hMin = Infinity;
-    let hMax = -Infinity;
-
+    let hMin = Infinity, hMax = -Infinity;
     for (let z = area.z0; z <= area.z1; z++) {
         const linMapa = z * tam;
         const linLocal = (z - area.z0) * w;
@@ -240,7 +226,6 @@ function aplicarPenhasco(mapa, area, pesos, pontos, forca) {
     return true;
 }
 
-/** Ondular: cria ondulação natural usando o ruído Simplex de noise.js. */
 function aplicarOndular(mapa, area, pesos, raio, forca, inverso) {
     const tam = mapa.tamanho;
     const w = area.x1 - area.x0 + 1;
@@ -261,10 +246,7 @@ function aplicarOndular(mapa, area, pesos, raio, forca, inverso) {
     }
 }
 
-/**
- * Executa um comando validado do tipo "pincel".
- * Retorna a área afetada { x0, z0, x1, z1 } ou null se nada mudou.
- */
+/** Executa um comando validado do tipo "pincel". */
 export function aplicarComandoPincel(mapa, cmd, aoAntesDeAlterar) {
     const area = calcularBbox(cmd.pontos, cmd.raio, mapa.tamanho);
     if (area.x0 > area.x1 || area.z0 > area.z1) return null;
@@ -296,4 +278,91 @@ export function aplicarComandoPincel(mapa, cmd, aoAntesDeAlterar) {
         default:
             return null;
     }
+}
+
+/**
+ * Executa um comando "neve":
+ * - auto: true -> neve automática por altura e inclinação
+ * - pontos + raio -> pincel de neve (ou borracha se nivel = 0)
+ * - area + transicao -> polígono de neve com borda suave
+ * Em todos os casos, neve não segura em parede íngreme.
+ */
+export function aplicarComandoNeve(mapa, cmd) {
+    const tam = mapa.tamanho;
+    const neve = mapa.neve;
+
+    if (cmd.auto) {
+        const altMin = typeof cmd.alturaMin === 'number' ? cmd.alturaMin : 16;
+        const faixa = typeof cmd.faixa === 'number' ? cmd.faixa : 32;
+        const nivelMax = typeof cmd.nivel === 'number' ? cmd.nivel : 0.95;
+        const ruido = obterRuidoOndular((mapa.sementeEstilo || 1) + 404);
+        const nivelAgua = mapa.mar.ativo ? mapa.mar.nivel + 0.6 : -999;
+
+        for (let z = 0; z < tam; z++) {
+            const lin = z * tam;
+            for (let x = 0; x < tam; x++) {
+                const i = lin + x;
+                const h = mapa.final[i];
+                if (h <= nivelAgua) {
+                    neve[i] = 0;
+                    continue;
+                }
+                const ny = inclinacaoEm(mapa, x, z);
+                const retencao = smoothstep(0.62, 0.84, ny);
+                const varAlt = ruido(x / 55, z / 55) * 8;
+                const porAltura = smoothstep(altMin - 4, altMin + faixa, h + varAlt);
+                neve[i] = Math.max(0, Math.min(1, porAltura * retencao * nivelMax));
+            }
+        }
+        return { x0: 0, z0: 0, x1: tam - 1, z1: tam - 1 };
+    }
+
+    // Modo pincel de neve
+    if (Array.isArray(cmd.pontos) && typeof cmd.raio === 'number') {
+        const area = calcularBbox(cmd.pontos, cmd.raio, tam);
+        const pesos = calcularPesos(cmd.pontos, cmd.raio, cmd.borda ?? 0.5, area);
+        const w = area.x1 - area.x0 + 1;
+        const forca = Math.max(0.02, Math.min(1, cmd.forca ?? 0.35));
+        const alvo = Math.max(0, Math.min(1, cmd.nivel));
+
+        for (let z = area.z0; z <= area.z1; z++) {
+            const linM = z * tam;
+            const linL = (z - area.z0) * w;
+            for (let x = area.x0; x <= area.x1; x++) {
+                const peso = pesos[linL + (x - area.x0)];
+                if (peso <= 0) continue;
+                const i = linM + x;
+                const ny = inclinacaoEm(mapa, x, z);
+                const retencao = alvo > 0 ? smoothstep(0.60, 0.82, ny) : 1;
+                const alvoEfetivo = alvo * retencao;
+                neve[i] = Math.max(0, Math.min(1, neve[i] + (alvoEfetivo - neve[i]) * (forca * peso)));
+            }
+        }
+        return area;
+    }
+
+    // Modo polígono com transição
+    if (Array.isArray(cmd.area) && cmd.area.length >= 3) {
+        const trans = Math.max(1, cmd.transicao ?? 30);
+        const bbox = calcularBboxPoligono(cmd.area, trans, tam);
+        const alvo = Math.max(0, Math.min(1, cmd.nivel));
+
+        for (let z = bbox.z0; z <= bbox.z1; z++) {
+            const linM = z * tam;
+            for (let x = bbox.x0; x <= bbox.x1; x++) {
+                const sd = distanciaAssinadaPoligono(x, z, cmd.area);
+                let t = (sd + trans * 0.5) / trans;
+                if (t <= 0) continue;
+                if (t > 1) t = 1;
+                const w = t * t * (3 - 2 * t);
+                const ny = inclinacaoEm(mapa, x, z);
+                const retencao = alvo > 0 ? smoothstep(0.60, 0.82, ny) : 1;
+                const i = linM + x;
+                neve[i] = Math.max(0, Math.min(1, neve[i] + (alvo * retencao - neve[i]) * w));
+            }
+        }
+        return bbox;
+    }
+
+    return null;
 }
