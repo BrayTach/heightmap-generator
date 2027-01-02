@@ -1,4 +1,5 @@
 import { generateHeightMap } from './noise.js';
+import { hexParaRgb01 } from './estilos.js';
 
 export const TIPOS_BASE = {
     planicie: { octaves: 3, persistence: 0.35, lacunarity: 2.0, scale: 260, piso: 0, teto: 4 },
@@ -12,6 +13,8 @@ export const TIPOS_BASE = {
 /**
  * Cria o estado do mapa no formato fixo do Forja:
  * origem no canto noroeste (0, 0), x -> leste, z -> sul, índice = z * tamanho + x.
+ * Três camadas de altura: BASE + ESCULTURA + ASSENTAMENTO.
+ * Mapa novo começa plano até escolher estilo ou regiões.
  */
 export function criarMapa(tamanho = 512, minAltura = -50, maxAltura = 350) {
     const total = tamanho * tamanho;
@@ -19,22 +22,51 @@ export function criarMapa(tamanho = 512, minAltura = -50, maxAltura = 350) {
         tamanho,
         minAltura,
         maxAltura,
-        tipoBase: 'colinas',
+        estilo: 'estepe_fria',
+        sementeEstilo: 70046,
+        tipoBase: 'plano',
         semente: 70046,
         base: new Float32Array(total),
         escultura: new Float32Array(total),
+        assentamento: new Float32Array(total),
         final: new Float32Array(total),
+        neve: new Float32Array(total),
+        sedimento: new Float32Array(total),
+        rochaMapa: new Uint8Array(total),
+        tomCor: new Uint8Array(total * 3),
+        tomForca: new Uint8Array(total),
+        pesosRegioes: {},
+        regioes: [],
+        mar: { ativo: false, nivel: 0 },
+        bonecos: [{ x: Math.round(tamanho * 0.5), z: Math.round(tamanho * 0.5) }],
         marcadores: [],
     };
 }
 
-/** Redimensiona o mapa (512 ou 1024), reiniciando as camadas. */
+/** Reinicia o mapa para plano no tamanho escolhido (512 ou 1024). */
 export function redimensionarMapa(mapa, novoTamanho) {
     const total = novoTamanho * novoTamanho;
     mapa.tamanho = novoTamanho;
+    mapa.tipoBase = 'plano';
     mapa.base = new Float32Array(total);
     mapa.escultura = new Float32Array(total);
+    mapa.assentamento = new Float32Array(total);
     mapa.final = new Float32Array(total);
+    mapa.neve = new Float32Array(total);
+    mapa.sedimento = new Float32Array(total);
+    mapa.rochaMapa = new Uint8Array(total);
+    mapa.tomCor = new Uint8Array(total * 3);
+    mapa.tomForca = new Uint8Array(total);
+    mapa.pesosRegioes = {};
+    mapa.regioes = [];
+    mapa.mar = { ativo: false, nivel: 0 };
+    mapa.bonecos = [{ x: Math.round(novoTamanho * 0.5), z: Math.round(novoTamanho * 0.5) }];
+    mapa.marcadores = [];
+}
+
+/** Zera o mapa mantendo o tamanho atual. */
+export function limparMapaPlano(mapa) {
+    redimensionarMapa(mapa, mapa.tamanho);
 }
 
 /** Converte metros para [0, 1] (usado pelas funções da base original). */
@@ -48,19 +80,117 @@ export function normParaMetros(mapa, norm) {
     return mapa.minAltura + norm * (mapa.maxAltura - mapa.minAltura);
 }
 
-/** Recalcula a altura final = BASE + ESCULTURA respeitando os limites. */
-export function recalcularFinal(mapa) {
-    const { base, escultura, final, minAltura, maxAltura } = mapa;
-    for (let i = 0; i < final.length; i++) {
-        const h = base[i] + escultura[i];
-        final[i] = h < minAltura ? minAltura : (h > maxAltura ? maxAltura : h);
+/** Recalcula a altura final = BASE + ESCULTURA + ASSENTAMENTO respeitando os limites. */
+export function recalcularFinal(mapa, area = null) {
+    const { base, escultura, assentamento, final, minAltura, maxAltura, tamanho } = mapa;
+    if (!area) {
+        for (let i = 0; i < final.length; i++) {
+            const h = base[i] + escultura[i] + assentamento[i];
+            final[i] = h < minAltura ? minAltura : (h > maxAltura ? maxAltura : h);
+        }
+        return;
+    }
+    const x0 = Math.max(0, area.x0);
+    const z0 = Math.max(0, area.z0);
+    const x1 = Math.min(tamanho - 1, area.x1);
+    const z1 = Math.min(tamanho - 1, area.z1);
+    for (let z = z0; z <= z1; z++) {
+        const lin = z * tamanho;
+        for (let x = x0; x <= x1; x++) {
+            const i = lin + x;
+            const h = base[i] + escultura[i] + assentamento[i];
+            final[i] = h < minAltura ? minAltura : (h > maxAltura ? maxAltura : h);
+        }
     }
 }
 
 /**
- * Gera a camada BASE usando generateHeightMap de noise.js (0..1 -> metros),
- * mantendo a camada ESCULTURA intacta por cima.
+ * Recompõe os mapas de tom (cor + força por ponto) misturando pelos pesos das regiões.
+ * Roda em poucos milissegundos e não mexe nas alturas.
  */
+export function recomputarTonsMapa(mapa, area = null) {
+    const tam = mapa.tamanho;
+    const x0 = area ? Math.max(0, area.x0) : 0;
+    const z0 = area ? Math.max(0, area.z0) : 0;
+    const x1 = area ? Math.min(tam - 1, area.x1) : tam - 1;
+    const z1 = area ? Math.min(tam - 1, area.z1) : tam - 1;
+
+    const ativas = [];
+    for (let r = 0; r < mapa.regioes.length; r++) {
+        const reg = mapa.regioes[r];
+        const pesoArr = mapa.pesosRegioes[reg.codigo];
+        const forca = reg.tomForca || 0;
+        if (!pesoArr || forca <= 0.001) continue;
+        const rgb = hexParaRgb01(reg.tomCor || '#8b9376');
+        ativas.push({ pesoArr, forca, r: rgb[0], g: rgb[1], b: rgb[2] });
+    }
+
+    const tomCor = mapa.tomCor;
+    const tomForca = mapa.tomForca;
+
+    if (ativas.length === 0) {
+        for (let z = z0; z <= z1; z++) {
+            const lin = z * tam;
+            for (let x = x0; x <= x1; x++) {
+                tomForca[lin + x] = 0;
+            }
+        }
+        return;
+    }
+
+    for (let z = z0; z <= z1; z++) {
+        const lin = z * tam;
+        for (let x = x0; x <= x1; x++) {
+            const i = lin + x;
+            let sr = 0, sg = 0, sb = 0, sPeso = 0, sForca = 0;
+            for (let k = 0; k < ativas.length; k++) {
+                const a = ativas[k];
+                const w = a.pesoArr[i] / 255;
+                if (w <= 0) continue;
+                const wf = w * a.forca;
+                sr += a.r * wf;
+                sg += a.g * wf;
+                sb += a.b * wf;
+                sPeso += wf;
+                sForca += wf;
+            }
+            if (sPeso > 0.001) {
+                const off = i * 3;
+                tomCor[off] = Math.min(255, Math.round((sr / sPeso) * 255));
+                tomCor[off + 1] = Math.min(255, Math.round((sg / sPeso) * 255));
+                tomCor[off + 2] = Math.min(255, Math.round((sb / sPeso) * 255));
+                tomForca[i] = Math.min(255, Math.round(Math.min(1, sForca) * 255));
+            } else {
+                tomForca[i] = 0;
+            }
+        }
+    }
+}
+
+/** Retorna a região com maior peso no ponto (x, z), ou null se não houver. */
+export function regiaoEm(mapa, x, z) {
+    if (!mapa.regioes || mapa.regioes.length === 0) return null;
+    const max = mapa.tamanho - 1;
+    const ix = Math.max(0, Math.min(max, Math.round(x)));
+    const iz = Math.max(0, Math.min(max, Math.round(z)));
+    const idx = iz * mapa.tamanho + ix;
+
+    let melhor = null;
+    let maiorPeso = 18; // mínimo ~7% pra evitar seleção fantasma
+    for (let i = 0; i < mapa.regioes.length; i++) {
+        const reg = mapa.regioes[i];
+        const arr = mapa.pesosRegioes[reg.codigo];
+        if (!arr) continue;
+        const p = arr[idx];
+        if (p > maiorPeso) {
+            maiorPeso = p;
+            melhor = reg;
+        }
+    }
+    return melhor;
+}
+
+/** Compatibilidade com comando legado "base". */
 export function gerarBase(mapa, tipo = 'colinas', semente = 70046) {
     const receita = TIPOS_BASE[tipo] || TIPOS_BASE.colinas;
     const norm = generateHeightMap({
@@ -112,7 +242,22 @@ export function alturaEm(mapa, x, z) {
         + h11 * fx * fz;
 }
 
-/** Interseção de raio com a caixa envolvente do terreno. */
+/** Retorna a componente vertical ny da normal em (x, z): 1 = plano, 0 = parede vertical. */
+export function inclinacaoEm(mapa, x, z) {
+    const tam = mapa.tamanho;
+    const max = tam - 1;
+    const ix = Math.max(0, Math.min(max, Math.round(x)));
+    const iz = Math.max(0, Math.min(max, Math.round(z)));
+    const xE = ix > 0 ? ix - 1 : 0;
+    const xD = ix < max ? ix + 1 : max;
+    const zC = iz > 0 ? iz - 1 : 0;
+    const zB = iz < max ? iz + 1 : max;
+    const f = mapa.final;
+    const sx = (f[iz * tam + xD] - f[iz * tam + xE]) / ((xD - xE) || 1);
+    const sz = (f[zB * tam + ix] - f[zC * tam + ix]) / ((zB - zC) || 1);
+    return 1 / Math.sqrt(sx * sx + 1 + sz * sz);
+}
+
 function limitarRaioNaCaixa(origem, dir, maxCoord, minY, maxY) {
     let tMin = 0.5;
     let tMax = 1800;
@@ -139,10 +284,7 @@ function limitarRaioNaCaixa(origem, dir, maxCoord, minY, maxY) {
     return { tMin, tMax };
 }
 
-/**
- * Encontra onde um raio (câmera + direção da mira) toca o terreno andando
- * pela grade de alturas com refinamento binário. Rápido o bastante pra 60 fps.
- */
+/** Encontra onde um raio toca o terreno andando pela grade com refinamento binário. */
 export function acertarTerreno(mapa, origem, direcao) {
     const maxCoord = mapa.tamanho - 1;
     const intervalo = limitarRaioNaCaixa(origem, direcao, maxCoord, mapa.minAltura, mapa.maxAltura);
