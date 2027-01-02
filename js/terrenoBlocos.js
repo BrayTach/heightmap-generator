@@ -1,11 +1,9 @@
 import * as THREE from 'three';
-import { COLOR_PALETTES } from './terrain3d.js';
-import { metrosParaNorm } from './mapa.js';
+import { ESTILOS } from './estilos.js';
 
 const BLOCO_TAM = 64;
 const PASSOS_LOD = [1, 2, 4]; // 64x64, 32x32 e 16x16 células por bloco
 
-// Distâncias de troca de detalhe com folga (histerese) pra não piscar
 const DIST_LOD0_SAIR = 175;
 const DIST_LOD0_ENTRAR = 155;
 const DIST_LOD1_SAIR = 350;
@@ -16,11 +14,6 @@ const BIT_S = 2;
 const BIT_W = 4;
 const BIT_E = 8;
 
-/**
- * Cria o buffer de índices com costura de borda para um nível de LOD e máscara.
- * Quando um vizinho usa LOD menos detalhado, pula os vértices ímpares da divisa
- * sem criar buracos nem fendas.
- */
 function criarIndicesCosturados(celulas, mascara) {
     const lado = celulas + 1;
     const v = (ix, iz) => iz * lado + ix;
@@ -31,7 +24,6 @@ function criarIndicesCosturados(celulas, mascara) {
 
     const indices = [];
 
-    // Miolo interno regular
     const ixIni = maskW ? 1 : 0;
     const ixFim = maskE ? celulas - 1 : celulas;
     const izIni = maskN ? 1 : 0;
@@ -47,60 +39,42 @@ function criarIndicesCosturados(celulas, mascara) {
         }
     }
 
-    // Faixa Norte (iz = 0)
     if (maskN) {
         for (let ix = 0; ix < celulas; ix += 2) {
-            const a = v(ix, 0);
-            const c = v(ix + 2, 0);
-            const d = v(ix, 1);
-            const e = v(ix + 1, 1);
-            const f = v(ix + 2, 1);
+            const a = v(ix, 0), c = v(ix + 2, 0);
+            const d = v(ix, 1), e = v(ix + 1, 1), f = v(ix + 2, 1);
             if (!(ix === 0 && maskW)) indices.push(a, d, e);
             indices.push(a, e, c);
             if (!(ix === celulas - 2 && maskE)) indices.push(c, e, f);
         }
     }
 
-    // Faixa Sul (iz = celulas - 1)
     if (maskS) {
-        const zIn = celulas - 1;
-        const zOut = celulas;
+        const zIn = celulas - 1, zOut = celulas;
         for (let ix = 0; ix < celulas; ix += 2) {
-            const d = v(ix, zIn);
-            const e = v(ix + 1, zIn);
-            const f = v(ix + 2, zIn);
-            const a = v(ix, zOut);
-            const c = v(ix + 2, zOut);
+            const d = v(ix, zIn), e = v(ix + 1, zIn), f = v(ix + 2, zIn);
+            const a = v(ix, zOut), c = v(ix + 2, zOut);
             if (!(ix === 0 && maskW)) indices.push(d, a, e);
             indices.push(a, c, e);
             if (!(ix === celulas - 2 && maskE)) indices.push(e, c, f);
         }
     }
 
-    // Faixa Oeste (ix = 0)
     if (maskW) {
         for (let iz = 0; iz < celulas; iz += 2) {
-            const a = v(0, iz);
-            const c = v(0, iz + 2);
-            const d = v(1, iz);
-            const e = v(1, iz + 1);
-            const f = v(1, iz + 2);
+            const a = v(0, iz), c = v(0, iz + 2);
+            const d = v(1, iz), e = v(1, iz + 1), f = v(1, iz + 2);
             if (!(iz === 0 && maskN)) indices.push(a, e, d);
             indices.push(a, c, e);
             if (!(iz === celulas - 2 && maskS)) indices.push(c, f, e);
         }
     }
 
-    // Faixa Leste (ix = celulas - 1)
     if (maskE) {
-        const xIn = celulas - 1;
-        const xOut = celulas;
+        const xIn = celulas - 1, xOut = celulas;
         for (let iz = 0; iz < celulas; iz += 2) {
-            const d = v(xIn, iz);
-            const e = v(xIn, iz + 1);
-            const f = v(xIn, iz + 2);
-            const a = v(xOut, iz);
-            const c = v(xOut, iz + 2);
+            const d = v(xIn, iz), e = v(xIn, iz + 1), f = v(xIn, iz + 2);
+            const a = v(xOut, iz), c = v(xOut, iz + 2);
             if (!(iz === 0 && maskN)) indices.push(d, e, a);
             indices.push(a, e, c);
             if (!(iz === celulas - 2 && maskS)) indices.push(e, f, c);
@@ -110,7 +84,6 @@ function criarIndicesCosturados(celulas, mascara) {
     return new THREE.BufferAttribute(new Uint16Array(indices), 1);
 }
 
-// Pré-calcula os buffers de índice compartilhados entre todos os blocos
 const INDICES_POR_LOD = PASSOS_LOD.map((passo, lod) => {
     const celulas = BLOCO_TAM / passo;
     const totalMascaras = lod === PASSOS_LOD.length - 1 ? 1 : 16;
@@ -121,76 +94,162 @@ const INDICES_POR_LOD = PASSOS_LOD.map((passo, lod) => {
     return lista;
 });
 
-// Paleta padrão pré-extraída (sem alocar objetos por vértice)
-const PALETA = COLOR_PALETTES.default;
-const AGUA_C1 = PALETA.water[0];
-const AGUA_C2 = PALETA.water[1];
-const PARADAS = PALETA.terrain;
-
-function misturarHex(c1, c2, t, destino, off) {
-    const r1 = (c1 >> 16) & 0xff;
-    const g1 = (c1 >> 8) & 0xff;
-    const b1 = c1 & 0xff;
-    const r2 = (c2 >> 16) & 0xff;
-    const g2 = (c2 >> 8) & 0xff;
-    const b2 = c2 & 0xff;
-    destino[off] = (r1 + (r2 - r1) * t) / 255;
-    destino[off + 1] = (g1 + (g2 - g1) * t) / 255;
-    destino[off + 2] = (b1 + (b2 - b1) * t) / 255;
+function smoothstep(a, b, x) {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
 }
 
-const COR_PLANO = new Float32Array(3);
-const COR_INGREME = new Float32Array(3);
-misturarHex(PARADAS[0][1], PARADAS[0][2], 0.5, COR_PLANO, 0);
-misturarHex(PARADAS[2][1], PARADAS[2][2], 0.5, COR_INGREME, 0);
-
-/** Escreve a cor do vértice (altura + inclinação) direto no array, sem alocar memória. */
-function escreverCorVertice(hNorm, ny, nivelAgua, cores, off) {
-    if (hNorm <= nivelAgua) {
-        const t = nivelAgua > 0 ? hNorm / nivelAgua : 0;
-        misturarHex(AGUA_C1, AGUA_C2, t, cores, off);
-        return;
-    }
-
-    const t = (hNorm - nivelAgua) / (1 - nivelAgua);
-    let prev = 0;
-    let c1 = PARADAS[PARADAS.length - 1][1];
-    let c2 = PARADAS[PARADAS.length - 1][2];
-    let local = 1;
-
-    for (let i = 0; i < PARADAS.length; i++) {
-        const lim = PARADAS[i][0];
-        if (t <= lim) {
-            c1 = PARADAS[i][1];
-            c2 = PARADAS[i][2];
-            local = (t - prev) / (lim - prev);
-            break;
-        }
-        prev = lim;
-    }
-
-    misturarHex(c1, c2, local, cores, off);
-
-    const inc = 1 - (ny > 0 ? ny : 0);
-    const s = inc * inc * (3 - 2 * inc);
-    const encR = COR_PLANO[0] + (COR_INGREME[0] - COR_PLANO[0]) * s;
-    const encG = COR_PLANO[1] + (COR_INGREME[1] - COR_PLANO[1]) * s;
-    const encB = COR_PLANO[2] + (COR_INGREME[2] - COR_PLANO[2]) * s;
-
-    cores[off] += (encR - cores[off]) * s;
-    cores[off + 1] += (encG - cores[off + 1]) * s;
-    cores[off + 2] += (encB - cores[off + 2]) * s;
+/** Variação natural rápida por coordenada (sem alocar memória). */
+function variacaoNatural(x, z) {
+    const a = Math.sin(x * 0.047 + z * 0.031) * Math.cos(z * 0.053 - x * 0.029);
+    const b = Math.sin(x * 0.19 - z * 0.17) * 0.35;
+    return 0.5 + (a * 0.65 + b) * 0.5;
 }
 
 /**
- * Gerenciador do terreno em blocos de 64 x 64 metros com LOD sem fendas
- * e corte de blocos fora da tela (frustum culling).
+ * Escreve a cor do vértice usando o estilo, rocha automática em encosta íngreme,
+ * acúmulo de terra fina em baixada, tom da região, faixa costeira e neve.
+ */
+function escreverCorVertice(gx, gz, h, ny, idx, mapa, paleta, cores, off) {
+    const vNat = variacaoNatural(gx, gz);
+    const cA = paleta.chaoA;
+    const cB = paleta.chaoB;
+
+    // 1. Chão base do estilo com variação natural
+    let r = cA[0] + (cB[0] - cA[0]) * vNat;
+    let g = cA[1] + (cB[1] - cA[1]) * vNat;
+    let b = cA[2] + (cB[2] - cA[2]) * vNat;
+
+    // 2. Terra fina acumulada nas baixadas pela erosão
+    const sed = mapa.sedimento[idx];
+    if (sed > 0.02) {
+        const fSed = Math.min(0.65, sed * 0.85);
+        const cSed = paleta.baixada;
+        r += (cSed[0] - r) * fSed;
+        g += (cSed[1] - g) * fSed;
+        b += (cSed[2] - b) * fSed;
+    }
+
+    // 3. Tom próprio da região (pinta por cima sem apagar detalhes)
+    const tomF = mapa.tomForca[idx] / 255;
+    if (tomF > 0.004) {
+        const toff = idx * 3;
+        const tr = mapa.tomCor[toff] / 255;
+        const tg = mapa.tomCor[toff + 1] / 255;
+        const tb = mapa.tomCor[toff + 2] / 255;
+        // Preserva leve variação clara/escura do chão
+        const brilho = 0.86 + vNat * 0.28;
+        r += (tr * brilho - r) * tomF;
+        g += (tg * brilho - g) * tomF;
+        b += (tb * brilho - b) * tomF;
+    }
+
+    // 4. Faixa costeira e fundo submerso quando o mar está ligado
+    if (mapa.mar.ativo) {
+        const dh = h - mapa.mar.nivel;
+        if (dh < 0) {
+            const prof = smoothstep(0, -6, dh);
+            const cSub = paleta.submerso;
+            const cPr = paleta.praia;
+            const sr = cPr[0] * 0.72 + (cSub[0] - cPr[0] * 0.72) * prof;
+            const sg = cPr[1] * 0.72 + (cSub[1] - cPr[1] * 0.72) * prof;
+            const sb = cPr[2] * 0.72 + (cSub[2] - cPr[2] * 0.72) * prof;
+            r = sr; g = sg; b = sb;
+        } else if (dh < 2.8 && ny > 0.78) {
+            const fPraia = (1 - smoothstep(0.3, 2.8, dh)) * smoothstep(0.76, 0.92, ny);
+            const cPr = paleta.praia;
+            r += (cPr[0] - r) * fPraia;
+            g += (cPr[1] - g) * fPraia;
+            b += (cPr[2] - b) * fPraia;
+        }
+    }
+
+    // 5. Rocha automática onde é íngreme OU onde há afloramento rochoso
+    const inc = 1 - (ny > 0 ? ny : 0);
+    const fIngreme = smoothstep(0.11, 0.34, inc);
+    const fAflor = (mapa.rochaMapa[idx] / 255) * 0.82;
+    const fRocha = Math.min(1, Math.max(fIngreme, fAflor));
+    if (fRocha > 0.01) {
+        const cR1 = paleta.rocha;
+        const cR2 = paleta.rochaEscura;
+        const vr = Math.max(0, Math.min(1, vNat * 1.1 - inc * 0.4));
+        const rr = cR2[0] + (cR1[0] - cR2[0]) * vr;
+        const rg = cR2[1] + (cR1[1] - cR2[1]) * vr;
+        const rb = cR2[2] + (cR1[2] - cR2[2]) * vr;
+        r += (rr - r) * fRocha;
+        g += (rg - g) * fRocha;
+        b += (rb - b) * fRocha;
+    }
+
+    // 6. Neve (camada 0..1; não segura em parede íngreme!)
+    const neveBruta = mapa.neve[idx];
+    if (neveBruta > 0.01) {
+        const retencao = smoothstep(0.60, 0.82, ny);
+        let n = neveBruta * retencao;
+        if (n > 0.02) {
+            // Neve leve (~0.3) deixa manchas do chão aparecerem; 1.0 cobre forte
+            const quebra = smoothstep(0.15, 0.85, n + (vNat - 0.5) * 0.35 * (1 - n));
+            const fNeve = Math.min(1, n * 0.55 + quebra * 0.55);
+            const cN = paleta.neve;
+            r += (cN[0] - r) * fNeve;
+            g += (cN[1] - g) * fNeve;
+            b += (cN[2] - b) * fNeve;
+        }
+    }
+
+    cores[off] = r < 0 ? 0 : (r > 1 ? 1 : r);
+    cores[off + 1] = g < 0 ? 0 : (g > 1 ? 1 : g);
+    cores[off + 2] = b < 0 ? 0 : (b > 1 ? 1 : b);
+}
+
+/** Cria o material do terreno com grade de 1m / 10m / 100m no shader (custo quase zero). */
+function criarMaterialTerreno() {
+    const uGradeAtiva = { value: 0.0 };
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+
+    material.onBeforeCompile = (shader) => {
+        shader.uniforms.uGradeAtiva = uGradeAtiva;
+
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vPosMundo;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPosMundo = transformed;');
+
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nuniform float uGradeAtiva;\nvarying vec3 vPosMundo;')
+            .replace('#include <dithering_fragment>', `
+                if (uGradeAtiva > 0.5) {
+                    float distG = distance(cameraPosition, vPosMundo);
+                    vec2 g1 = abs(fract(vPosMundo.xz - 0.5) - 0.5) / max(fwidth(vPosMundo.xz), vec2(0.0001));
+                    float l1 = (1.0 - min(min(g1.x, g1.y), 1.0)) * (1.0 - smoothstep(18.0, 52.0, distG)) * 0.34;
+
+                    vec2 p10 = vPosMundo.xz * 0.1;
+                    vec2 g10 = abs(fract(p10 - 0.5) - 0.5) / max(fwidth(p10), vec2(0.0001));
+                    float l10 = (1.0 - min(min(g10.x, g10.y), 1.0)) * (1.0 - smoothstep(115.0, 270.0, distG)) * 0.48;
+
+                    vec2 p100 = vPosMundo.xz * 0.01;
+                    vec2 g100 = abs(fract(p100 - 0.5) - 0.5) / max(fwidth(p100), vec2(0.0001));
+                    float l100 = (1.0 - min(min(g100.x, g100.y), 1.0)) * 0.68;
+
+                    float gMix = clamp(max(l1, max(l10, l100)), 0.0, 0.78);
+                    vec3 gCor = l100 > max(l10, l1) ? vec3(0.98, 0.86, 0.36) : vec3(0.92, 0.96, 1.0);
+                    gl_FragColor.rgb = mix(gl_FragColor.rgb, gCor, gMix);
+                }
+                #include <dithering_fragment>
+            `);
+    };
+
+    return { material, uGradeAtiva };
+}
+
+/**
+ * Gerenciador do terreno em blocos de 64 x 64 metros com LOD sem fendas,
+ * frustum culling e grade de escala 1m / 10m / 100m.
  */
 export function criarTerrenoBlocos(scene) {
     const grupo = new THREE.Group();
     scene.add(grupo);
 
-    const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const { material, uGradeAtiva } = criarMaterialTerreno();
     let blocos = [];
     let numBlocos = 0;
     let tamanhoAtual = 0;
@@ -218,7 +277,6 @@ export function criarTerrenoBlocos(scene) {
         return geo;
     }
 
-    /** Preenche posição, normal analítica e cor do bloco direto nos buffers existentes. */
     function preencherBloco(bloco, mapa) {
         const lod = bloco.lodAtual;
         const passo = PASSOS_LOD[lod];
@@ -227,7 +285,8 @@ export function criarTerrenoBlocos(scene) {
         const tam = mapa.tamanho;
         const max = tam - 1;
         const alturas = mapa.final;
-        const nivelAgua = metrosParaNorm(mapa, -15);
+        const estilo = ESTILOS[mapa.estilo] || ESTILOS.estepe_fria;
+        const paleta = estilo.cores;
 
         const geo = bloco.mesh.geometry;
         const pos = geo.attributes.position.array;
@@ -253,11 +312,11 @@ export function criarTerrenoBlocos(scene) {
                 const gxDir = gx < max ? gx + 1 : max;
                 const dxSpan = (gxDir - gxEsq) || 1;
 
-                const h = alturas[lin + gx];
+                const idx = lin + gx;
+                const h = alturas[idx];
                 if (h < minY) minY = h;
                 if (h > maxY) maxY = h;
 
-                // Normal calculada pela grade de alturas (emenda invisível entre blocos)
                 const sx = (alturas[lin + gxDir] - alturas[lin + gxEsq]) / dxSpan;
                 const sz = (alturas[linBaixo + gx] - alturas[linCima + gx]) / dzSpan;
                 const invLen = 1 / Math.sqrt(sx * sx + 1 + sz * sz);
@@ -274,7 +333,7 @@ export function criarTerrenoBlocos(scene) {
                 norm[off + 1] = ny;
                 norm[off + 2] = nz;
 
-                escreverCorVertice(metrosParaNorm(mapa, h), ny, nivelAgua, cores, off);
+                escreverCorVertice(gx, gz, h, ny, idx, mapa, paleta, cores, off);
                 v++;
             }
         }
@@ -290,7 +349,6 @@ export function criarTerrenoBlocos(scene) {
         bloco.caixa.getBoundingSphere(geo.boundingSphere);
     }
 
-    /** Calcula qual LOD cada bloco deve usar e aplica a costura nas divisas. */
     function atualizarLOD(mapa, camera) {
         if (blocos.length === 0) return;
 
@@ -298,14 +356,9 @@ export function criarTerrenoBlocos(scene) {
         const camY = camera.position.y;
         const camZ = camera.position.z;
 
-        // 1. Escolhe o LOD desejado com histerese
         for (let i = 0; i < blocos.length; i++) {
             const b = blocos[i];
-            const dx = b.centroX - camX;
-            const dy = b.centroY - camY;
-            const dz = b.centroZ - camZ;
-            const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
+            const dist = Math.hypot(b.centroX - camX, b.centroY - camY, b.centroZ - camZ);
             let novo = b.lodAtual;
             if (novo === 0) {
                 if (dist > DIST_LOD1_SAIR) novo = 2;
@@ -320,31 +373,21 @@ export function criarTerrenoBlocos(scene) {
             b.lodDesejado = novo;
         }
 
-        // 2. Garante diferença máxima de 1 nível entre vizinhos (evita fendas)
         for (let passo = 0; passo < 2; passo++) {
             for (let bz = 0; bz < numBlocos; bz++) {
                 const lin = bz * numBlocos;
                 for (let bx = 0; bx < numBlocos; bx++) {
                     const b = blocos[lin + bx];
                     let lod = b.lodDesejado;
-                    if (bz > 0 && blocos[lin - numBlocos + bx].lodDesejado + 1 < lod) {
-                        lod = blocos[lin - numBlocos + bx].lodDesejado + 1;
-                    }
-                    if (bz < numBlocos - 1 && blocos[lin + numBlocos + bx].lodDesejado + 1 < lod) {
-                        lod = blocos[lin + numBlocos + bx].lodDesejado + 1;
-                    }
-                    if (bx > 0 && blocos[lin + bx - 1].lodDesejado + 1 < lod) {
-                        lod = blocos[lin + bx - 1].lodDesejado + 1;
-                    }
-                    if (bx < numBlocos - 1 && blocos[lin + bx + 1].lodDesejado + 1 < lod) {
-                        lod = blocos[lin + bx + 1].lodDesejado + 1;
-                    }
+                    if (bz > 0 && blocos[lin - numBlocos + bx].lodDesejado + 1 < lod) lod = blocos[lin - numBlocos + bx].lodDesejado + 1;
+                    if (bz < numBlocos - 1 && blocos[lin + numBlocos + bx].lodDesejado + 1 < lod) lod = blocos[lin + numBlocos + bx].lodDesejado + 1;
+                    if (bx > 0 && blocos[lin + bx - 1].lodDesejado + 1 < lod) lod = blocos[lin + bx - 1].lodDesejado + 1;
+                    if (bx < numBlocos - 1 && blocos[lin + bx + 1].lodDesejado + 1 < lod) lod = blocos[lin + bx + 1].lodDesejado + 1;
                     b.lodDesejado = lod;
                 }
             }
         }
 
-        // 3. Atualiza geometria e máscara de costura só onde houve mudança
         for (let bz = 0; bz < numBlocos; bz++) {
             const lin = bz * numBlocos;
             for (let bx = 0; bx < numBlocos; bx++) {
@@ -376,7 +419,6 @@ export function criarTerrenoBlocos(scene) {
         }
     }
 
-    /** Reconstrói toda a grade de blocos (início, troca de tamanho ou nova base). */
     function reconstruir(mapa, camera) {
         const tam = mapa.tamanho;
         const max = tam - 1;
@@ -400,12 +442,7 @@ export function criarTerrenoBlocos(scene) {
                     grupo.add(mesh);
 
                     blocos.push({
-                        bx,
-                        bz,
-                        inicioX,
-                        fimX,
-                        inicioZ,
-                        fimZ,
+                        bx, bz, inicioX, fimX, inicioZ, fimZ,
                         centroX: (inicioX + fimX) * 0.5,
                         centroY: 0,
                         centroZ: (inicioZ + fimZ) * 0.5,
@@ -423,20 +460,15 @@ export function criarTerrenoBlocos(scene) {
             preencherBloco(blocos[i], mapa);
         }
 
-        if (camera) {
-            atualizarLOD(mapa, camera);
-        }
+        if (camera) atualizarLOD(mapa, camera);
     }
 
-    /** Atualiza somente os blocos de 64 x 64 m tocados pela área [x0..x1, z0..z1]. */
     function atualizarArea(mapa, x0, z0, x1, z1) {
         if (blocos.length === 0 || tamanhoAtual !== mapa.tamanho) {
             reconstruir(mapa, null);
             return;
         }
-
         const max = mapa.tamanho - 1;
-        // Margem de 1 m garante que normais na borda do bloco vizinho também atualizem
         const bx0 = Math.max(0, Math.floor((x0 - 1) / BLOCO_TAM));
         const bz0 = Math.max(0, Math.floor((z0 - 1) / BLOCO_TAM));
         const bx1 = Math.min(numBlocos - 1, Math.floor(Math.min(max, x1 + 1) / BLOCO_TAM));
@@ -450,9 +482,14 @@ export function criarTerrenoBlocos(scene) {
         }
     }
 
+    function definirGrade(ativa) {
+        uGradeAtiva.value = ativa ? 1.0 : 0.0;
+    }
+
     return {
         reconstruir,
         atualizarArea,
         atualizarLOD,
+        definirGrade,
     };
 }
