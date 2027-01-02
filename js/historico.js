@@ -10,12 +10,12 @@ export function criarHistorico(maxPassos = 40) {
     let passoAtivo = null;
 
     function recalcularArea(mapa, x0, z0, x1, z1) {
-        const { base, escultura, final, minAltura, maxAltura, tamanho } = mapa;
+        const { base, escultura, assentamento, final, minAltura, maxAltura, tamanho } = mapa;
         for (let z = z0; z <= z1; z++) {
             const lin = z * tamanho;
             for (let x = x0; x <= x1; x++) {
                 const i = lin + x;
-                const h = base[i] + escultura[i];
+                const h = base[i] + escultura[i] + assentamento[i];
                 final[i] = h < minAltura ? minAltura : (h > maxAltura ? maxAltura : h);
             }
         }
